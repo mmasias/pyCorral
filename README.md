@@ -253,6 +253,10 @@ OpenCode rechaza los accesos fuera de su workdir. Si el encargo necesita un repo
 
 El `job_id` nunca existió, ya estaba resuelto cuando se reinició el servidor o lo pisó otra sesión simultánea (ver limitaciones).
 
+## Desarrollar con CORRAL
+
+[Guía del gallo](docs/guia-del-gallo.md): cómo prepara, encarga, revisa e integra el agente que orquesta. Se apoya en miRUP como método.
+
 ## Experimentos
 
 - [Prueba 001 — Evaluación del nombre CORRAL](docs/prueba001.md)
