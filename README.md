@@ -196,6 +196,16 @@ Frente a plataformas SaaS: la ventaja es control total. La contrapartida es real
 
 </div>
 
+## Tests
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -r requirements-dev.txt
+.venv/bin/pytest
+```
+
+Prueban el servidor y el wrapper reales con un `opencode` falso, sin red ni modelo, en unos segundos. Los marcados `xfail` son fallos conocidos, con su issue: al corregir uno, la suite avisa para que se quite la marca. Necesitan Linux, porque la recuperación de jobs lee `/proc`.
+
 ## Diagnóstico de problemas frecuentes
 
 ### `Failed to connect` en `claude mcp list`
