@@ -22,6 +22,7 @@ def _find_opencode() -> str:
 
 
 OPENCODE_BIN = _find_opencode()
+DEFAULT_VARIANT = os.environ.get("CORRAL_OPENCODE_VARIANT") or "low"
 WRAPPER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "opencode-wrapper.sh")
 
 
@@ -54,13 +55,28 @@ class OpenCodeMCP(BaseAgentMCP):
             f"Consulta el estado de un job lanzado con {n}_run_async.",
         )
 
+    def _extra_schema_props(self) -> dict:
+        return {
+            "variant": {
+                "type": "string",
+                "description": (
+                    "Esfuerzo de razonamiento del modelo. En GLM: low, high o max. "
+                    f"Por defecto {DEFAULT_VARIANT}; subirlo solo si la tarea lo pide "
+                    "(diseño, revisión difícil), porque puede tardar varios minutos."
+                ),
+            }
+        }
+
+    def _extra_args(self, arguments: dict) -> dict:
+        return {"variant": arguments.get("variant") or DEFAULT_VARIANT}
+
     def _invoke_sync(self, prompt: str, workdir: str, **kwargs) -> str:
         prompt_file = _write_prompt_file(str(os.getpid()), prompt)
         output_path = os.path.join(workdir, "output.md")
         log_path = f"/tmp/opencode_sync_{os.getpid()}.log"
         with open(output_path, "w") as out_f, open(log_path, "w") as err_f:
             proc = subprocess.run(
-                [WRAPPER, prompt_file],
+                [WRAPPER, prompt_file, kwargs.get("variant", DEFAULT_VARIANT)],
                 env=_make_env(),
                 cwd=workdir,
                 stdin=subprocess.DEVNULL,
@@ -81,7 +97,7 @@ class OpenCodeMCP(BaseAgentMCP):
         out_f = open(output_path, "w")
         log_f = open(log_path, "w")
         proc = subprocess.Popen(
-            [WRAPPER, prompt_file],
+            [WRAPPER, prompt_file, kwargs.get("variant", DEFAULT_VARIANT)],
             env=_make_env(),
             cwd=workdir,
             stdin=subprocess.DEVNULL,
