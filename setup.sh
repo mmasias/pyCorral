@@ -11,7 +11,7 @@ set -euo pipefail
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DEST="$HOME/mcp-servers"
 PY="$DEST/.venv/bin/python"
-FILES=(base.py opencode_mcp.py opencode-wrapper.sh)
+FILES=(base.py opencode_mcp.py opencode-wrapper.sh opencode-config/AGENTS.md opencode-config/opencode.json)
 
 # Puede ejecutarse desde una shell sin nvm cargado. nvm.sh no admite set -eu.
 export NVM_DIR="${NVM_DIR:-$HOME/.nvm}"
@@ -28,11 +28,11 @@ python3 -c 'import sys; sys.exit(sys.version_info < (3, 10))' \
     || { echo "[ERROR] Hace falta Python 3.10 o posterior: $(python3 --version)" >&2; exit 1; }
 
 # --- Copia desplegada ---
-mkdir -p "$DEST" "$HOME/misRepos/corral/opencode" "$HOME/misRepos/corral/tasks"
+mkdir -p "$DEST/opencode-config" "$HOME/misRepos/corral/opencode" "$HOME/misRepos/corral/tasks"
 for f in "${FILES[@]}"; do
     if [ -f "$DEST/$f" ] && ! cmp -s "$SRC/servers/$f" "$DEST/$f"; then
         cp -p "$DEST/$f" "$DEST/$f.bak-$(date +%Y%m%d-%H%M%S)"
-        echo "[INFO] $f difería: copia anterior guardada en $DEST"
+        echo "[INFO] $f difería: copia anterior guardada junto a él, en $DEST"
     fi
     cp "$SRC/servers/$f" "$DEST/$f"
 done
