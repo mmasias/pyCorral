@@ -56,6 +56,10 @@ CORRAL_OPENCODE_MODEL="proveedor/modelo" ./setup.sh
 
 Los proveedores retiran modelos sin aviso. Si los encargos empiezan a fallar, repetir `./setup.sh`: avisa si el modelo ya no figura.
 
+### Esfuerzo de razonamiento
+
+`opencode_run` y `opencode_run_async` aceptan `variant`, el esfuerzo de razonamiento del modelo. Por defecto es `low`, que se puede cambiar con la variable `CORRAL_OPENCODE_VARIANT`. Subirlo (`high`, `max`) tiene sentido en diseño o revisiones difíciles, a cambio de esperas de varios minutos. Los niveles dependen del modelo: `opencode models <proveedor> --verbose` los muestra en `variants`.
+
 ### Permisos
 
 Para que Claude Code delegue sin pedir confirmación, en `~/.claude/settings.json`:
