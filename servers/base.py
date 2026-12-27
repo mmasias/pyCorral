@@ -11,6 +11,19 @@ from mcp.types import CallToolResult, ListToolsResult, TextContent, Tool
 CORRAL_DATA_DIR = os.path.expanduser("~/.local/share/corral")
 
 
+def resolve_workdir(path: str) -> str:
+    """Devuelve la ruta absoluta del workdir o lanza ValueError si daría acceso de más."""
+    expanded = os.path.expanduser(path)
+    if not os.path.isabs(expanded):
+        raise ValueError(f"workdir debe ser una ruta absoluta o empezar por ~: {path!r}")
+    resolved = os.path.realpath(expanded)
+    home = os.path.realpath(os.path.expanduser("~"))
+    # El propio home y cualquier directorio que lo contenga (/, /home)
+    if os.path.commonpath([resolved, home]) == resolved:
+        raise ValueError(f"workdir demasiado amplio: {resolved}. Usar un subdirectorio")
+    return resolved
+
+
 class BaseAgentMCP(ABC):
     def __init__(self, agent_name: str, server_name: str, default_workdir: str):
         self.agent_name = agent_name
@@ -188,16 +201,19 @@ class BaseAgentMCP(ABC):
         name = params.name
         arguments = params.arguments or {}
 
-        if name == f"{n}_run":
-            workdir = os.path.expanduser(arguments.get("workdir", self.default_workdir))
+        if name in (f"{n}_run", f"{n}_run_async"):
+            try:
+                workdir = resolve_workdir(arguments.get("workdir") or self.default_workdir)
+            except ValueError as e:
+                return CallToolResult(content=[TextContent(type="text", text=f"error: {e}")], isError=True)
             os.makedirs(workdir, exist_ok=True)
+
+        if name == f"{n}_run":
             text = self._invoke_sync(arguments["prompt"], workdir, **self._extra_args(arguments))
             return CallToolResult(content=[TextContent(type="text", text=text)])
 
         if name == f"{n}_run_async":
             job_id = uuid.uuid4().hex[:8]
-            workdir = os.path.expanduser(arguments.get("workdir", self.default_workdir))
-            os.makedirs(workdir, exist_ok=True)
             self._invoke_async(job_id, arguments["prompt"], workdir, **self._extra_args(arguments))
             meta = self._extract_meta(job_id)
             self._job_state[job_id] = {"status": "running", "workdir": workdir, **meta}
