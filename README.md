@@ -60,6 +60,14 @@ Los proveedores retiran modelos sin aviso. Si los encargos empiezan a fallar, re
 
 `opencode_run` y `opencode_run_async` aceptan `variant`, el esfuerzo de razonamiento del modelo. Por defecto es `low`, que se puede cambiar con la variable `CORRAL_OPENCODE_VARIANT`. Subirlo (`high`, `max`) tiene sentido en diseño o revisiones difíciles, a cambio de esperas de varios minutos. Los niveles dependen del modelo: `opencode models <proveedor> --verbose` los muestra en `variants`.
 
+### Contrato del becario
+
+OpenCode trabaja con las normas de `servers/opencode-config/AGENTS.md` más las del `AGENTS.md` y el `CLAUDE.md` del repo donde se ejecute. No carga `~/.claude/CLAUDE.md`: muchas de esas normas suponen que hay una persona delante. Lo específico de un encargo va en su prompt.
+
+`opencode.json`, en la misma carpeta, carga el `CLAUDE.md` del repo y deniega `git commit` y `git push`. Es una red contra descuidos, no una barrera de seguridad: hay formas de escribir el comando que no reconoce.
+
+Los cambios se hacen en el repo y se despliegan con `./setup.sh`.
+
 ### Permisos
 
 Para que Claude Code delegue sin pedir confirmación, en `~/.claude/settings.json`:
@@ -142,7 +150,7 @@ Esto elimina la dependencia de flujos de texto volátiles y permite verificació
 | Sin retry automático  | Si un agente falla a mitad de tarea, no hay rollback ni reintento.                         |
 | Sin observabilidad    | No hay logs estructurados del ciclo de vida de cada job.                                    |
 | Concurrencia entre sesiones | Dos sesiones de Claude Code que delegan a la vez comparten el fichero de estado y pueden pisarse los jobs. |
-| Aislamiento por convención | La seguridad depende de que el prompt especifique un workdir adecuado.                  |
+| Aislamiento por convención | Se rechaza como workdir el directorio personal y los que lo contienen. Dentro de un workdir válido, los límites son normas para el agente, no un aislamiento del sistema. |
 
 ## ¿Para qué?
 
@@ -247,7 +255,7 @@ Hasta diciembre de 2026 hubo servidores para Gemini, Kiro y Ollama (`ollama`, `q
 
 CORRAL funciona de forma autónoma, pero combinado con [myClaudeContext](https://github.com/mmasias/myClaudeContext-template) la ecuación se completa: myClaudeContext aporta memoria persistente y contexto sincronizado entre máquinas; CORRAL aporta la invocación en tiempo real de agentes subordinados.
 
-OpenCode carga sus normas globales de `~/.config/opencode/AGENTS.md` y las de proyecto del `AGENTS.md` del repo en el que trabaja. El `workdir` que CORRAL le pasa determina qué normas de proyecto recibe.
+Las normas que recibe OpenCode se describen en [Contrato del becario](#contrato-del-becario). El `workdir` que CORRAL le pasa determina qué normas de proyecto recibe.
 
 ## About
 
