@@ -73,7 +73,7 @@ class BaseAgentMCP(ABC):
                 }
                 surviving[job_id] = {**meta, "status": "running"}
             else:
-                # proceso muerto (o sin PID, como Ollama): árbitro es output.md
+                # proceso muerto (o worker sin PID): árbitro es output.md
                 output_md = os.path.join(workdir, "output.md")
                 if os.path.exists(output_md) and os.path.getsize(output_md) > 0:
                     surviving[job_id] = {**meta, "status": "done"}

@@ -11,8 +11,9 @@
 
 ## Visión rápida
 
-CORRAL convierte otros clientes LLM (Gemini, OpenCode, Ollama, Kiro…) en
-herramientas MCP que Claude Code puede usar como `bash` o `Read`:
+CORRAL convierte otros agentes de terminal en herramientas MCP que Claude Code
+puede usar como `bash` o `Read`. El agente soportado hoy es **OpenCode**, que da
+acceso a modelos de muchos proveedores:
 
 - Claude Code actúa como **orquestador** (planifica, decide, ensambla).
 - Los agentes subordinados se limitan a **ejecutar subtareas** y escribir ficheros.
@@ -24,75 +25,63 @@ Casos de uso típicos:
 - Paralelizar subtareas independientes (varios agentes en paralelo).
 - Mantener control total sobre datos y costes (frente a SaaS de orquestación).
 
-## Quickstart
+## Instalación
 
-Objetivo: tener CORRAL funcionando con **OpenCode** en 5–10 minutos, sin cuenta externa ni configuración de modelo.
+### Requisitos
 
-### 1. Requisitos mínimos
+- Claude Code
+- OpenCode (`npm install -g opencode-ai`)
+- Python 3.10 o posterior con `venv` (en Debian y Ubuntu: `sudo apt install python3-venv`)
 
-- Claude Code instalado (`npm install -g @anthropic-ai/claude-code`)
-- OpenCode instalado (`npm install -g opencode-ai`)
-- Python 3.x con pip3 disponible
-
-(Opcional: Gemini, Ollama, Kiro – ver sección de instalación completa.)
-
-### 2. Instalar dependencia MCP
-
-```bash
-# Debian/Ubuntu
-sudo apt install python3-pip
-pip3 install mcp --break-system-packages
-
-# Fedora
-sudo dnf install python3-pip -y
-pip3 install mcp --break-system-packages
-```
-
-### 3. Clonar y preparar los servidores
+### Instalar o actualizar
 
 ```bash
 git clone https://github.com/mmasias/pyCorral
 cd pyCorral
-
-mkdir -p ~/mcp-servers
-cp servers/base.py ~/mcp-servers/
-cp servers/opencode_mcp.py ~/mcp-servers/
-cp servers/opencode-wrapper.sh ~/mcp-servers/
-chmod +x ~/mcp-servers/opencode-wrapper.sh
+./setup.sh
 ```
 
-### 4. Registrar el servidor OpenCode en Claude Code
+`setup.sh` copia los servidores en `~/mcp-servers`, crea ahí un entorno Python propio con las dependencias de `requirements.txt`, registra el servidor en Claude Code y comprueba que el modelo configurado sigue disponible. Se puede repetir: para actualizar, `git pull` y volver a ejecutarlo. Si un fichero desplegado difería, guarda una copia. Después hay que reiniciar Claude Code.
+
+### Elegir modelo
+
+Sin configurar nada se usa un modelo gratuito de OpenCode. Para usar otro:
 
 ```bash
-claude mcp add opencode --scope user -- python3 ~/mcp-servers/opencode_mcp.py
-claude mcp list
+opencode models                        # modelos disponibles
+opencode auth login                    # si el proveedor lo requiere
+claude mcp remove opencode -s user     # solo si ya estaba registrado
+CORRAL_OPENCODE_MODEL="proveedor/modelo" ./setup.sh
 ```
 
-### 5. Probar desde Claude Code
+Los proveedores retiran modelos sin aviso. Si los encargos empiezan a fallar, repetir `./setup.sh`: avisa si el modelo ya no figura.
 
-En una sesión de Claude Code:
+### Permisos
 
-1. `opencode_run` síncrono:
+Para que Claude Code delegue sin pedir confirmación, en `~/.claude/settings.json`:
 
-   - `prompt`: `Crea un fichero llamado hola.txt con el texto "hola mundo"`
-   - `workdir`: `~/misRepos/corral/opencode`
+```json
+{
+  "permissions": {
+    "allow": ["mcp__opencode__*"]
+  }
+}
+```
 
-2. Verificar el resultado con las herramientas de Claude:
+### Probar
 
-   - `Glob` en `~/misRepos/corral/opencode`
-   - `Read` en `~/misRepos/corral/opencode/hola.txt`
+En una sesión de Claude Code, pedir un `opencode_run` con:
 
-Si ves el fichero, CORRAL está funcionando. El modelo por defecto es `opencode/deepseek-v4-flash-free` — sin autenticación ni cuota. A partir de aquí puedes:
+- `prompt`: `Crea un fichero llamado hola.txt con el texto "hola mundo"`
+- `workdir`: `~/misRepos/corral/opencode`
 
-- Añadir Gemini / Ollama / Kiro (ver instalación completa).
-- Probar el modo `opencode_run_async` + `opencode_done`.
-- Explorar patrones de orquestación paralela.
+Si aparece `~/misRepos/corral/opencode/hola.txt`, CORRAL funciona.
 
 ## ¿Por qué?
 
-En un entorno habitual de trabajo con LLMs, un usuario tiene ya instalados varios clientes CLI: Claude Code, Gemini, OpenCode u otros. Cada uno tiene sus puntos fuertes, sus modelos y sus costes. El problema es que operan en silos: no hay forma nativa de que uno invoque a otro.
+En un entorno habitual de trabajo con LLMs, un usuario tiene ya instalados varios clientes CLI: Claude Code, OpenCode u otros. Cada uno tiene sus puntos fuertes, sus modelos y sus costes. El problema es que operan en silos: no hay forma nativa de que uno invoque a otro.
 
-Claude Code ya tiene el bucle de control, el acceso al filesystem y el criterio de parada. Lo que no tiene es capacidad para delegar subproblemas a otros modelos con perspectivas distintas. CORRAL resuelve eso exponiendo cada CLI externo como herramienta MCP: Claude Code llama a `gemini_run` o `opencode_run` igual que llama a `bash`.
+Claude Code ya tiene el bucle de control, el acceso al filesystem y el criterio de parada. Lo que no tiene es capacidad para delegar subproblemas a otros modelos con perspectivas distintas. CORRAL resuelve eso exponiendo cada CLI externo como herramienta MCP: Claude Code llama a `opencode_run` igual que llama a `bash`.
 
 El problema no es solo técnico. Los modelos LLM tienen costes de razonamiento distintos: mantener a Claude concentrado en la coordinación y el criterio de calidad, mientras tareas de generación simple (borradores, análisis, ficheros) se delegan a modelos más rápidos y baratos, es una decisión de diseño que afecta tanto al coste como al resultado final.
 
@@ -106,35 +95,14 @@ El sistema opera bajo una separación de responsabilidades clara:
 
 | Control Plane              | Data Plane                                  |
 |---|---|
-| **Claude Code**           | **Gemini, OpenCode, Ollama, Qwen, Gemma, Kiro** |
+| **Claude Code**           | **OpenCode**                                |
 | Decide, planifica, delega y ensambla. Es la unidad de razonamiento. | Ejecutan subproblemas acotados, producen artefactos y terminan sin estado persistente. No saben que están siendo orquestados. |
 
 ```
 Claude Code (orquestador)
 │
-│
-├── gemini_run / gemini_run_async / gemini_done
-│       └── gemini_mcp.py  ->  gemini CLI  ->  Google Gemini
-│
-│
-├── opencode_run / opencode_run_async / opencode_done
-│       └── opencode_mcp.py  ->  opencode-wrapper.sh  ->  z.ai / OpenCode
-│
-│
-├── ollama_run / ollama_run_async / ollama_done
-│       └── ollama_mcp.py  ->  HTTP API  ->  Ollama (local)
-│
-│
-├── qwen_run / qwen_run_async / qwen_done
-│       └── qwen_mcp.py (OllamaAgentMCP)  ->  HTTP API  ->  Ollama qwen2.5:7b
-│
-│
-├── gemma_run / gemma_run_async / gemma_done
-│       └── gemma_mcp.py (OllamaAgentMCP)  ->  HTTP API  ->  Ollama gemma3-it-qat-tools:4b
-│
-│
-└── kiro_run / kiro_run_async / kiro_done
-        └── kiro_mcp.py  ->  kiro-cli-chat CLI  ->  Kiro (AWS)
+└── opencode_run / opencode_run_async / opencode_done
+        └── opencode_mcp.py  ->  opencode-wrapper.sh  ->  OpenCode  ->  proveedor elegido
 ```
 
 ### El contrato mínimo
@@ -154,39 +122,45 @@ Esto elimina la dependencia de flujos de texto volátiles y permite verificació
 
 ### Modos de invocación
 
-| Herramienta                                             | Modo     | Comportamiento                                                       |
+| Herramienta | Modo | Comportamiento |
 |---|---|---|
-| gemini\_run / opencode\_run / ollama\_run / qwen\_run / gemma\_run / kiro\_run   | Síncrono | Bloquea hasta terminar; escribe ficheros en workdir                 |
-| gemini\_run\_async / opencode\_run\_async / ollama\_run\_async / qwen\_run\_async / gemma\_run\_async / kiro\_run\_async | Async     | Devuelve job\_id inmediatamente                                      |
-| gemini\_done / opencode\_done / ollama\_done / qwen\_done / gemma\_done / kiro\_done | Consulta | Devuelve "pendiente", "listo" o "error: ..."                        |
+| `opencode_run` | Síncrono | Bloquea hasta terminar, con un máximo de 5 minutos |
+| `opencode_run_async` | Asíncrono | Devuelve `job_id` inmediatamente |
+| `opencode_done` | Consulta | Devuelve "pendiente", "listo" o "error: ..." |
 
-Los servidores son estructuralmente idénticos — solo difieren en el mecanismo de invocación. Los tokens de Gemini y OpenCode se imputan a su propio proveedor; Ollama (y sus becarios qwen y gemma) es local y no tiene coste de API.
+`output.md` recoge en el workdir la respuesta final del agente. Los ficheros que el encargo pida crear aparecen aparte, también en el workdir. Los tokens se imputan al proveedor del modelo elegido.
 
 ### Limitaciones actuales
 
 | Limitación            | Descripción                                                                                 |
 |---|---|
-| Logs de error en /tmp | El estado de los jobs persiste entre reinicios en `~/.local/share/corral/`. Los detalles de error (logs en `/tmp`) pueden perderse si el SO reinicia antes de que el job sea consultado. |
+| Logs de error en /tmp | El estado de los jobs persiste entre reinicios en `~/.local/share/corral/`. Los detalles de error (logs en `/tmp`) pueden perderse si el SO reinicia antes de que el job sea consultado. En macOS, un job en curso no se recupera al reiniciar el servidor. |
 | Sin retry automático  | Si un agente falla a mitad de tarea, no hay rollback ni reintento.                         |
 | Sin observabilidad    | No hay logs estructurados del ciclo de vida de cada job.                                    |
+| Concurrencia entre sesiones | Dos sesiones de Claude Code que delegan a la vez comparten el fichero de estado y pueden pisarse los jobs. |
 | Aislamiento por convención | La seguridad depende de que el prompt especifique un workdir adecuado.                  |
 
 ## ¿Para qué?
 
-### Arbitraje de costos y especialización
+### Arbitraje de costes y segunda opinión
 
-| Agente              | Rol                           | Velocidad          |
-|---|---|---|
-| Gemini              | Verificador / critic          | ~30 segundos       |
-| OpenCode / GLM-5.1  | Generador / arquitecto        | ~2-3 minutos       |
-| Ollama / qwen2.5:7b | Inferencia local con function calling / sin coste de API | variable (CPU-only) |
-| Qwen (qwen2.5:7b)   | Becario Ollama por modelo, workdir propio (`~/misRepos/corral/qwen`) | variable (CPU-only) |
-| Gemma (gemma3-it-qat-tools:4b) | Becario Ollama por modelo, workdir propio (`~/misRepos/corral/gemma`) | variable (CPU-only) |
-| Kiro                | Agente AWS / desarrollo con contexto de proyecto | ~30-60 segundos |
+- **Coste:** el volumen (borradores, código repetitivo, investigación de muchos pasos) va a un modelo más barato; Claude conserva la decisión y la verificación.
+- **Independencia:** quien escribe y quien revisa son modelos de proveedores distintos.
 
 ### Paralelismo real
 
-El modo async permite lanzar varios agentes simultáneamente sobre subtareas independientes. El tiempo total se aproxima al del agente más lento, no a la suma de todos.
+El modo async permite lanzar varios encargos a la vez sobre subtareas independientes. El tiempo total se aproxima al del más lento, no a la suma de todos.
+
+```python
+job_a = opencode_run_async(prompt="...", workdir="~/misRepos/corral/tasks/web/a")
+job_b = opencode_run_async(prompt="...", workdir="~/misRepos/corral/tasks/web/b")
+# seguir con otra cosa, sin consultar continuamente
+opencode_done(job_a)
+opencode_done(job_b)
+# revisar y ensamblar
+```
+
+Un workdir por encargo: `output.md` se sobrescribe entre jobs que comparten directorio.
 
 ### Extensibilidad sin dependencia de proveedor
 
@@ -210,259 +184,39 @@ Frente a plataformas SaaS: la ventaja es control total. La contrapartida es real
 
 </div>
 
-## Instalación y configuración completa
-
-### Requisitos previos
-
-- Claude Code instalado (`npm install -g @anthropic-ai/claude-code`)
-- gemini CLI instalado y autenticado
-- opencode CLI instalado y autenticado con z.ai (v1.14+ para modo no-interactivo)
-- Python 3.x con pip3 disponible
-- Ollama instalado y ejecutándose (`ollama serve`) — opcional, solo para el agente local
-
-### 1. Instalar dependencia Python
-
-Debian/Ubuntu:
-
-```bash
-sudo apt install python3-pip
-pip3 install mcp --break-system-packages
-```
-
-Fedora:
-
-```bash
-sudo dnf install python3-pip -y
-pip3 install mcp --break-system-packages
-```
-
-### 2. Clonar el repositorio
-
-```bash
-git clone https://github.com/mmasias/pyCorral
-cd pyCorral
-```
-
-### 3. Detectar modelo disponible en OpenCode
-
-```bash
-opencode models 2>/dev/null | head -10
-```
-
-Anotar el modelo elegido. Se configurará como variable de entorno `CORRAL_OPENCODE_MODEL`.
-
-### 4. Copiar los scripts al directorio de instalación
-
-```bash
-mkdir -p ~/mcp-servers
-cp servers/gemini_mcp.py ~/mcp-servers/
-cp servers/opencode_mcp.py ~/mcp-servers/
-cp servers/opencode-wrapper.sh ~/mcp-servers/
-cp servers/ollama_mcp.py ~/mcp-servers/
-cp servers/qwen_mcp.py ~/mcp-servers/
-cp servers/gemma_mcp.py ~/mcp-servers/
-cp servers/kiro_mcp.py ~/mcp-servers/
-chmod +x ~/mcp-servers/opencode-wrapper.sh
-```
-
-### 5. Configurar el modelo de OpenCode
-
-Añadir a `~/.bashrc` o `~/.zshrc`:
-
-```bash
-export CORRAL_OPENCODE_MODEL="zai-coding-plan/glm-5.2"  # sustituir por el modelo detectado
-```
-
-Los proveedores retiran modelos con el tiempo -- si este valor lleva meses sin tocarse, volver a correr `opencode models` antes de asumir que sigue existiendo.
-
-### Configurar Ollama (opcional)
-
-Verificar que Ollama está corriendo:
-
-```bash
-curl http://127.0.0.1:11434/api/tags
-```
-
-Hay tres becarios respaldados por Ollama, todos instancias de la clase `OllamaAgentMCP`:
-
-| Becario | Servidor | Modelo default | Variable de entorno | Workdir default |
-|---|---|---|---|---|
-| `ollama` | ollama_mcp.py | qwen2.5:7b | `CORRAL_OLLAMA_MODEL` | `~/misRepos/corral/ollama` |
-| `qwen` | qwen_mcp.py | qwen2.5:7b | `CORRAL_QWEN_MODEL` | `~/misRepos/corral/qwen` |
-| `gemma` | gemma_mcp.py | aliafshar/gemma3-it-qat-tools:4b | `CORRAL_GEMMA_MODEL` | `~/misRepos/corral/gemma` |
-
-Para cambiar el modelo de un becario, añadir a `~/.bashrc` o `~/.zshrc`:
-
-```bash
-export CORRAL_OLLAMA_MODEL="nombre-del-modelo"
-export CORRAL_QWEN_MODEL="nombre-del-modelo"
-export CORRAL_GEMMA_MODEL="nombre-del-modelo"
-export CORRAL_OLLAMA_URL="http://127.0.0.1:11434"  # si escucha en otro puerto (compartido por los tres)
-```
-
-Los servidores usan function calling (endpoint `/api/chat` con tools). El modelo debe declarar la capability `tools` — verificar con:
-
-```bash
-curl -s http://127.0.0.1:11434/api/show -d '{"model": "nombre-del-modelo"}' | python3 -c "import sys,json; print(json.load(sys.stdin).get('capabilities'))"
-```
-
-`qwen2.5` (cualquier tamaño), `llama3.1`, `mistral-nemo` y `aliafshar/gemma3-it-qat-tools:4b` son opciones probadas. Ojo: `gemma3` nativo (`gemma3:latest`, `gemma3:1b`) **no** soporta tools en Ollama (error 400) — de ahí el fine-tune QAT como default del becario gemma.
-
-Cualquiera de los tres acepta además el parámetro `model` por llamada para usar un modelo puntual distinto del default.
-
-Modelos disponibles:
-
-```bash
-ollama list
-```
-
-### 6. Verificar scripts antes de registrar
-
-```bash
-python3 -c "import ast; ast.parse(open('servers/gemini_mcp.py').read()); print('ok')"
-python3 -c "import ast; ast.parse(open('servers/opencode_mcp.py').read()); print('ok')"
-python3 -c "import ast; ast.parse(open('servers/ollama_mcp.py').read()); print('ok')"
-python3 -c "import ast; ast.parse(open('servers/qwen_mcp.py').read()); print('ok')"
-python3 -c "import ast; ast.parse(open('servers/gemma_mcp.py').read()); print('ok')"
-python3 -c "import ast; ast.parse(open('servers/kiro_mcp.py').read()); print('ok')"
-
-mkdir -p /tmp/gemini_test
-cd /tmp/gemini_test && gemini -y -p "Crea un fichero llamado hola.txt con el texto 'hola mundo'"
-ls /tmp/gemini_test/
-
-mkdir -p /tmp/opencode_test
-echo "Crea un fichero llamado hola.txt con el texto 'hola mundo'" > /tmp/test_prompt.txt
-cd /tmp/opencode_test && ~/mcp-servers/opencode-wrapper.sh /tmp/test_prompt.txt
-ls /tmp/opencode_test/
-```
-
-### 7. Configurar permisos para modo autónomo
-
-Añadir a `~/.claude/settings.json`:
-
-```json
-{
-  "permissions": {
-    "allow": [
-      "mcp__gemini__*",
-      "mcp__opencode__*",
-      "mcp__ollama__*",
-      "mcp__qwen__*",
-      "mcp__gemma__*",
-      "mcp__kiro__*"
-    ]
-  }
-}
-```
-
-### 8. Registrar en Claude Code
-
-```bash
-claude mcp add gemini --scope user -- python3 ~/mcp-servers/gemini_mcp.py
-claude mcp add opencode --scope user -- python3 ~/mcp-servers/opencode_mcp.py
-claude mcp add ollama --scope user -- python3 ~/mcp-servers/ollama_mcp.py
-claude mcp add qwen --scope user -- python3 ~/mcp-servers/qwen_mcp.py
-claude mcp add gemma --scope user -- python3 ~/mcp-servers/gemma_mcp.py
-claude mcp add kiro --scope user -- python3 ~/mcp-servers/kiro_mcp.py
-claude mcp list
-```
-
-### 9. Verificar desde Claude Code
-
-Prueba 1 - OpenCode sync: `opencode_run` con workdir `/tmp/octest`, crear `hola.txt`
-
-Prueba 2 - Gemini sync: `gemini_run` con workdir `/tmp/gtest`, crear `resumen.md`
-
-Prueba 3 - Ollama sync: `ollama_run` con workdir `/tmp/oltest`, crear `resumen.md`
-
-Prueba 4 - Qwen sync: `qwen_run` con workdir `/tmp/qwtest`, crear `resumen.md`
-
-Prueba 5 - Gemma sync: `gemma_run` con workdir `/tmp/gmtest`, crear `resumen.md`
-
-Prueba 6 - async: `opencode_run_async`, anotar `job_id`, recoger con `opencode_done`
-
-### Patrón de orquestación paralela
-
-Regla fundamental: nunca enviar a dos agentes a escribir el mismo fichero en paralelo.
-
-```python
-# 1. Claude crea estructura con placeholders
-# 2. Delegar en paralelo
-job_g = gemini_run_async(prompt="...", workdir="/tmp/webtest")
-job_o = opencode_run_async(prompt="...", workdir="/tmp/webtest")
-# 3. Hacer otras cosas. No poll ansioso.
-# 4. Recoger
-gemini_done(job_g)
-opencode_done(job_o)
-# 5. Ensamblar
-```
-
 ## Diagnóstico de problemas frecuentes
 
-### Failed to connect en claude mcp list
+### `Failed to connect` en `claude mcp list`
 
 ```bash
-python3 ~/mcp-servers/gemini_mcp.py
-# Si se queda colgado: correcto. Si muestra error: corregir.
+~/mcp-servers/.venv/bin/python ~/mcp-servers/opencode_mcp.py
 ```
 
-### Timeout en gemini\_run o opencode\_run
+Si se queda esperando, el servidor arranca bien. Si muestra un error, repetir `./setup.sh`.
 
-- PATH incorrecto: los scripts usan detección automática, pero verificar con `which gemini`
-- Modelo no disponible: verificar con `opencode models`
-- opencode no autenticado: ejecutar opencode en TUI
+### El encargo falla o no crea ficheros
 
-### Cambié `CORRAL_OPENCODE_MODEL` (o `CORRAL_GEMINI_MODEL`/`CORRAL_OLLAMA_MODEL`) en `~/.bashrc` y sigue fallando igual
-
-Los servidores MCP son procesos Python de larga duración que capturan `os.environ` una sola vez, al arrancar. Editar `~/.bashrc` no lo actualiza en un proceso ya en marcha -- solo afecta a shells nuevas. Hay que reiniciar el proceso que tiene la variable vieja en memoria (reiniciar Claude Code, o matar el proceso `python3 .../opencode_mcp.py` correspondiente y dejar que el cliente MCP lo relance) antes de que el fix surta efecto. Confundir esto con un problema de API key o de modelo (que dan el mismo síntoma: el job falla o se queda colgado) cuesta tiempo de diagnóstico -- verificar primero si el proceso del servidor lleva vivo más tiempo que el cambio en `~/.bashrc`.
-
-### OpenCode no crea ficheros en workdir
+Probar el wrapper sin CORRAL de por medio:
 
 ```bash
-chmod +x ~/mcp-servers/opencode-wrapper.sh
-mkdir -p /tmp/oc_test
-echo "Crea resultado.txt con 'prueba ok'" > /tmp/test_prompt.txt
-cd /tmp/oc_test && ~/mcp-servers/opencode-wrapper.sh /tmp/test_prompt.txt
-ls /tmp/oc_test/
+mkdir -p /tmp/oc_test && cd /tmp/oc_test
+echo "Crea resultado.txt con 'prueba ok'" > /tmp/prompt.txt
+~/mcp-servers/opencode-wrapper.sh /tmp/prompt.txt
 ```
 
-### error: job\_id no encontrado
+Causas habituales: el modelo ya no existe (`opencode models`) o falta autenticación (`opencode auth login`).
 
-El estado de los jobs persiste entre reinicios de Claude Code en `~/.local/share/corral/jobs_<agente>.json`. Este error indica un job\_id que nunca existió o que fue resuelto antes de que el servidor arrancara por primera vez con esta versión.
+### Cambié el modelo y sigue usando el anterior
 
-### \_done cuelga indefinidamente
+El servidor MCP lee el entorno una sola vez, al arrancar. Hay que reiniciar Claude Code. Si el modelo se fijó al registrar el servidor, ese valor prevalece sobre `~/.bashrc`: volver a registrarlo.
 
-Causa: stdin heredado. Solución: `stdin=DEVNULL` en todos los `Popen`/`subprocess.run`. Ya está en los scripts.
+### OpenCode no puede leer otro directorio
 
-### \_done devuelve pendiente indefinidamente
+OpenCode rechaza los accesos fuera de su workdir. Si el encargo necesita un repo, el workdir debe ser ese repo.
 
-```bash
-ps aux | grep gemini
-ps aux | grep opencode
-```
+### `error: job no encontrado`
 
-### Ollama no responde
-
-```bash
-curl http://127.0.0.1:11434/api/tags
-```
-
-Si falla: `ollama serve` en otra terminal.
-
-### Ollama: modelo no encontrado
-
-```bash
-ollama list
-```
-
-Si falta el modelo: `ollama pull qwen2.5:14b`
-
-### Ollama: respuesta muy lenta
-
-Es CPU-only — los modelos grandes son lentos en hardware sin GPU. Opciones:
-
-- Usar el modelo default `qwen2.5:7b` (equilibrio velocidad/capacidad)
-- Aceptar la latencia para tareas que no sean time-sensitive
+El `job_id` nunca existió, ya estaba resuelto cuando se reinició el servidor o lo pisó otra sesión simultánea (ver limitaciones).
 
 ## Experimentos
 
@@ -476,14 +230,20 @@ Cualquier ejecutable con modo no interactivo puede convertirse en herramienta de
 
 - **Paso 1**: verificar modo no-interactivo (`--batch`, `-y`, argumentos directos — sin prompts de teclado)
 - **Paso 2**: verificar que el proceso escribe resultados en el directorio de trabajo actual
-- **Paso 3**: copiar `gemini_mcp.py` como plantilla; adaptar el comando y los parámetros de entrada
-- **Paso 4**: registrar con `claude mcp add` y añadir permiso en `settings.json`
+- **Paso 3**: usar `opencode_mcp.py` como plantilla: heredar de `BaseAgentMCP` y adaptar el comando
+- **Paso 4**: registrar con `claude mcp add` y añadir el permiso en `settings.json`
+
+### Modelos locales
+
+No hay hoy ningún worker local, pero se prevé incorporarlo cuando haya un modelo con tiempos razonables. La vía preferente es configurarlo como proveedor de OpenCode y elegirlo con `CORRAL_OPENCODE_MODEL`: así hereda sus herramientas y permisos, sin un servidor propio.
+
+Hasta diciembre de 2026 hubo servidores para Gemini, Kiro y Ollama (`ollama`, `qwen` y `gemma`). Siguen en el historial de git, en el commit `4e64fe5`. En una instalación anterior, `./setup.sh` indica cómo retirarlos.
 
 ### CORRAL + myClaudeContext
 
 CORRAL funciona de forma autónoma, pero combinado con [myClaudeContext](https://github.com/mmasias/myClaudeContext-template) la ecuación se completa: myClaudeContext aporta memoria persistente y contexto sincronizado entre máquinas; CORRAL aporta la invocación en tiempo real de agentes subordinados.
 
-El contexto fluye por convención de ficheros: Gemini CLI carga `~/.gemini/GEMINI.md` como contexto global y el `GEMINI.md` del directorio de trabajo como contexto de proyecto. Si esos ficheros están sincronizados entre máquinas mediante myClaudeContext, cada agente subordinado opera con el mismo conocimiento de base que el orquestador, sin configuración adicional. El `workdir` que CORRAL pasa a cada agente actúa como frontera natural: arrancas Claude Code desde el directorio que te interesa, y ese scope se propaga automáticamente a los agentes delegados.
+OpenCode carga sus normas globales de `~/.config/opencode/AGENTS.md` y las de proyecto del `AGENTS.md` del repo en el que trabaja. El `workdir` que CORRAL le pasa determina qué normas de proyecto recibe.
 
 ## About
 
