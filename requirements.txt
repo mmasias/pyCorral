@@ -1,0 +1,3 @@
+# Cota superior a propósito: el paso a mcp 2.0 rompió los servidores (ef15475).
+# Subirla exige probar antes base.py con la versión nueva.
+mcp>=2.0.0,<3
