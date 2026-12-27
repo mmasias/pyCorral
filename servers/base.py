@@ -1,6 +1,12 @@
 import asyncio
 import json
 import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import time
 import uuid
 from abc import ABC, abstractmethod
 
@@ -8,7 +14,14 @@ from mcp.server import Server
 from mcp.server.stdio import stdio_server
 from mcp.types import CallToolResult, ListToolsResult, TextContent, Tool
 
-CORRAL_DATA_DIR = os.path.expanduser("~/.local/share/corral")
+from job_runner import GRACE_SECONDS, write_atomic
+
+JOBS_DIR = os.path.expanduser("~/.local/share/corral/jobs")
+RUNNER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "job_runner.py")
+MAX_MINUTES = float(os.environ.get("CORRAL_MAX_MINUTES") or 15)
+SYNC_MAX_MINUTES = 5
+RETENTION_DAYS = 7
+JOB_ID = re.compile(r"[0-9a-f]{8}")
 
 
 def resolve_workdir(path: str) -> str:
@@ -24,140 +37,44 @@ def resolve_workdir(path: str) -> str:
     return resolved
 
 
+def _read(path: str) -> str:
+    try:
+        with open(path, errors="replace") as f:
+            return f.read()
+    except FileNotFoundError:
+        return ""
+
+
 class BaseAgentMCP(ABC):
+    """Expone un agente de terminal como herramientas MCP.
+
+    Cada encargo tiene su carpeta en JOBS_DIR y nada se comparte entre encargos:
+
+        encargo.md    prompt recibido
+        estado.json   agente, workdir, pid de job_runner.py, inicio
+        output.md     lo que imprime el agente
+        log           su salida de error
+        resultado     lo escribe job_runner.py al terminar
+
+    El servidor no guarda estado en memoria: cualquier sesión puede consultar un encargo.
+    """
+
     def __init__(self, agent_name: str, server_name: str, default_workdir: str):
         self.agent_name = agent_name
         self.default_workdir = default_workdir
-        self._jobs: dict = {}
-        self._job_state: dict = {}  # siempre serializable: {job_id: {status, workdir, log_path, pid}}
         self.app = Server(server_name, on_list_tools=self._list_tools, on_call_tool=self._call_tool)
-        os.makedirs(CORRAL_DATA_DIR, exist_ok=True)
-        self._load_jobs()
+        self._runners: dict = {}  # solo para recoger los procesos terminados
+        os.makedirs(JOBS_DIR, mode=0o700, exist_ok=True)
+        self._purge()
 
-    # --- Persistencia ---
+    # --- Lo que define cada agente ---
 
-    def _jobs_path(self) -> str:
-        return os.path.join(CORRAL_DATA_DIR, f"jobs_{self.agent_name}.json")
+    @abstractmethod
+    def _command(self, prompt_file: str, **kwargs) -> list:
+        """Orden que ejecuta el encargo. Escribe su respuesta en la salida estándar."""
 
-    def _persist_jobs(self) -> None:
-        try:
-            with open(self._jobs_path(), "w") as f:
-                json.dump(self._job_state, f, indent=2)
-        except Exception:
-            pass
-
-    def _is_pid_alive(self, pid: int) -> bool:
-        # Si hay otro proceso del mismo agente vivo con distinto job_id, puede dar
-        # falso positivo. Para el caso de uso de miRUP (conservador: preferir
-        # "pendiente" a "error") esto es tolerable.
-        try:
-            with open(f"/proc/{pid}/cmdline", "rb") as f:
-                cmdline = f.read().decode(errors="replace")
-            return self.agent_name in cmdline
-        except Exception:
-            return False
-
-    def _load_jobs(self) -> None:
-        path = self._jobs_path()
-        if not os.path.exists(path):
-            return
-        try:
-            with open(path) as f:
-                data = json.load(f)
-        except Exception:
-            return
-
-        surviving = {}
-        for job_id, meta in data.items():
-            if meta.get("status") in ("done", "error"):
-                continue  # limpiar resueltos al arrancar
-
-            workdir = meta.get("workdir", "")
-            log_path = meta.get("log_path")
-            pid = meta.get("pid")
-
-            if pid and self._is_pid_alive(pid):
-                # proceso sigue vivo: reconstruir como pendiente en memoria
-                self._jobs[job_id] = {
-                    "__reconstructed": True,
-                    "pid": pid,
-                    "log_path": log_path,
-                    "workdir": workdir,
-                }
-                surviving[job_id] = {**meta, "status": "running"}
-            else:
-                # proceso muerto (o worker sin PID): árbitro es output.md
-                output_md = os.path.join(workdir, "output.md")
-                if os.path.exists(output_md) and os.path.getsize(output_md) > 0:
-                    surviving[job_id] = {**meta, "status": "done"}
-                else:
-                    surviving[job_id] = {**meta, "status": "error"}
-
-        self._job_state = surviving
-        self._persist_jobs()
-
-    def _extract_meta(self, job_id: str) -> dict:
-        """Extrae pid y log_path del entry recién creado en self._jobs por _invoke_async."""
-        entry = self._jobs.get(job_id)
-        if entry is None:
-            return {"pid": None, "log_path": None}
-        if isinstance(entry, dict):
-            return {"pid": entry.get("pid"), "log_path": entry.get("log_path")}
-        if isinstance(entry, tuple):
-            # Convención: (proc, log_path, workdir, ...)
-            proc = entry[0]
-            return {
-                "pid": getattr(proc, "pid", None),
-                "log_path": entry[1] if len(entry) > 1 else None,
-            }
-        return {"pid": None, "log_path": None}
-
-    _STATUS_TO_RESPONSE = {"done": "listo", "running": "pendiente"}
-
-    def _status_to_response(self, status: str) -> str:
-        """Traduce vocabulario interno de _job_state al contrato externo de _done."""
-        return self._STATUS_TO_RESPONSE.get(status, status)
-
-    def _update_job_state(self, job_id: str, status: str) -> None:
-        """Actualiza status en _job_state y persiste. Llamar antes de del self._jobs[job_id]."""
-        if job_id in self._job_state:
-            self._job_state[job_id]["status"] = status
-        self._persist_jobs()
-
-    def _poll_reconstructed(self, job_id: str, entry) -> "str | None":
-        """Maneja _poll para jobs reconstruidos sin Popen/Thread. Devuelve None si no aplica."""
-        if not (isinstance(entry, dict) and entry.get("__reconstructed")):
-            return None
-        pid = entry.get("pid")
-        workdir = entry["workdir"]
-        log_path = entry.get("log_path")
-        if pid and self._is_pid_alive(pid):
-            return "pendiente"
-        output_md = os.path.join(workdir, "output.md")
-        if os.path.exists(output_md) and os.path.getsize(output_md) > 0:
-            self._update_job_state(job_id, "done")
-            del self._jobs[job_id]
-            return "listo"
-        log_msg = "(log no disponible)"
-        if log_path:
-            try:
-                with open(log_path) as f:
-                    log_msg = f.read()[-2000:]
-            except FileNotFoundError:
-                log_msg = "(log eliminado, posible reinicio del sistema)"
-        self._update_job_state(job_id, "error")
-        del self._jobs[job_id]
-        return f"error: proceso terminó sin output\n{log_msg}"
-
-    # --- MCP tools ---
-
-    def _descriptions(self) -> tuple:
-        n = self.agent_name
-        return (
-            f"Ejecuta {n} de forma sincrona. La respuesta se escribe en output.md dentro de workdir.",
-            f"Ejecuta {n} en segundo plano y devuelve un job_id. La respuesta se escribe en output.md dentro de workdir.",
-            f"Consulta el estado de un job lanzado con {n}_run_async.",
-        )
+    def _env(self) -> dict:
+        return dict(os.environ)
 
     def _extra_schema_props(self) -> dict:
         return {}
@@ -165,108 +82,167 @@ class BaseAgentMCP(ABC):
     def _extra_args(self, arguments: dict) -> dict:
         return {}
 
+    # --- Encargos ---
+
+    def _job_dir(self, job_id: str) -> str:
+        return os.path.join(JOBS_DIR, job_id)
+
+    def _start(self, prompt: str, workdir: str, minutes: float, **kwargs) -> str:
+        job_id = uuid.uuid4().hex[:8]
+        job_dir = self._job_dir(job_id)
+        os.mkdir(job_dir, mode=0o700)
+        prompt_file = os.path.join(job_dir, "encargo.md")
+        with open(prompt_file, "w") as f:
+            f.write(prompt)
+        # El vigilante hereda SIGTERM bloqueada y la atiende cuando está listo (ver _cancel)
+        previous = signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGTERM])
+        try:
+            with open(os.path.join(job_dir, "output.md"), "w") as out, open(os.path.join(job_dir, "log"), "w") as log:
+                runner = subprocess.Popen(
+                    [sys.executable, RUNNER, job_dir, str(minutes * 60), *self._command(prompt_file, **kwargs)],
+                    env=self._env(),
+                    cwd=workdir,
+                    stdin=subprocess.DEVNULL,
+                    stdout=out,
+                    stderr=log,
+                    start_new_session=True,
+                )
+        finally:
+            signal.pthread_sigmask(signal.SIG_SETMASK, previous)
+        self._runners[job_id] = runner
+        state = {"agente": self.agent_name, "workdir": workdir, "pid": runner.pid, "inicio": time.time(), "minutos": minutes}
+        write_atomic(os.path.join(job_dir, "estado.json"), json.dumps(state, indent=2))
+        return job_id
+
+    def _runner_pid(self, job_id: str) -> "int | None":
+        """PID de job_runner.py si sigue vivo. Un PID reutilizado por otro proceso no cuenta."""
+        if job_id in self._runners and self._runners[job_id].poll() is not None:
+            del self._runners[job_id]
+        try:
+            pid = json.loads(_read(os.path.join(self._job_dir(job_id), "estado.json")))["pid"]
+        except (ValueError, KeyError):
+            return None
+        command = subprocess.run(["ps", "-ww", "-p", str(pid), "-o", "command="], capture_output=True, text=True).stdout
+        return pid if self._job_dir(job_id) in command else None
+
+    def _poll(self, job_id: str) -> str:
+        job_dir = self._job_dir(job_id)
+        if not JOB_ID.fullmatch(job_id) or not os.path.isdir(job_dir):
+            return f"error: job {job_id} no encontrado"
+        result_file = os.path.join(job_dir, "resultado")
+        result = _read(result_file)
+        if not result:
+            if self._runner_pid(job_id):
+                return "pendiente"
+            result = _read(result_file) or "interrumpido"  # pudo terminar entre ambas lecturas
+
+        output = os.path.join(job_dir, "output.md")
+        if result == "0" and _read(output).strip():
+            return f"listo: {output}"
+        if result == "cancelado":
+            return f"cancelado. Salida parcial: {output}"
+        reason = {
+            "0": "el agente terminó sin respuesta",
+            "tiempo": "superado el tiempo máximo, encargo detenido",
+            "interrumpido": "el encargo se interrumpió sin llegar a terminar",
+        }.get(result, f"rc={result}")
+        log = _read(os.path.join(job_dir, "log"))[-2000:]
+        return f"error: {reason}. Salida parcial: {output}\n{log}".rstrip()
+
+    async def _wait(self, job_id: str, seconds: float) -> str:
+        limit = time.monotonic() + seconds
+        while (answer := self._poll(job_id)) == "pendiente" and time.monotonic() < limit:
+            await asyncio.sleep(0.2)
+        return answer
+
+    async def _cancel(self, job_id: str) -> str:
+        answer = self._poll(job_id)
+        if answer != "pendiente":
+            return answer
+        pid = self._runner_pid(job_id)
+        if pid:
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+        return await self._wait(job_id, GRACE_SECONDS + 5)
+
+    def _purge(self) -> None:
+        """Borra los encargos terminados hace más de RETENTION_DAYS."""
+        limit = time.time() - RETENTION_DAYS * 86400
+        for job_id in os.listdir(JOBS_DIR):
+            job_dir = self._job_dir(job_id)
+            try:
+                old = os.path.getmtime(job_dir) < limit
+            except FileNotFoundError:
+                continue  # otra sesión lo está borrando
+            if old and JOB_ID.fullmatch(job_id) and self._poll(job_id) != "pendiente":
+                shutil.rmtree(job_dir, ignore_errors=True)
+
+    # --- Herramientas MCP ---
+
     async def _list_tools(self, ctx, params) -> ListToolsResult:
         n = self.agent_name
         wd = self.default_workdir.replace(os.path.expanduser("~"), "~")
-        sync_desc, async_desc, done_desc = self._descriptions()
-        base_props = {
-            "prompt": {"type": "string"},
-            "workdir": {"type": "string", "description": f"Directorio de trabajo (default: {wd})"},
-            **self._extra_schema_props(),
+        run_schema = {
+            "type": "object",
+            "properties": {
+                "prompt": {"type": "string"},
+                "workdir": {"type": "string", "description": f"Directorio de trabajo (default: {wd})"},
+                **self._extra_schema_props(),
+            },
+            "required": ["prompt"],
         }
+        job_schema = {"type": "object", "properties": {"job_id": {"type": "string"}}, "required": ["job_id"]}
+        answers = '"listo: <ruta>" con el fichero de la respuesta, o "error: ..."'
         return ListToolsResult(tools=[
             Tool(
                 name=f"{n}_run",
-                description=sync_desc,
-                inputSchema={"type": "object", "properties": base_props, "required": ["prompt"]},
+                description=f"Ejecuta {n} y espera a que termine, {SYNC_MAX_MINUTES} minutos como máximo. Devuelve {answers}.",
+                inputSchema=run_schema,
             ),
             Tool(
                 name=f"{n}_run_async",
-                description=async_desc,
-                inputSchema={"type": "object", "properties": base_props, "required": ["prompt"]},
+                description=f"Ejecuta {n} en segundo plano, {MAX_MINUTES:g} minutos como máximo, y devuelve un job_id.",
+                inputSchema=run_schema,
             ),
             Tool(
                 name=f"{n}_done",
-                description=done_desc,
-                inputSchema={
-                    "type": "object",
-                    "properties": {"job_id": {"type": "string"}},
-                    "required": ["job_id"],
-                },
+                description=f'Consulta un job de {n}_run_async: "pendiente", "cancelado", {answers}.',
+                inputSchema=job_schema,
+            ),
+            Tool(
+                name=f"{n}_cancel",
+                description=f"Detiene un job de {n}_run_async y todos sus procesos. Lo ya escrito en el workdir se queda.",
+                inputSchema=job_schema,
             ),
         ])
 
     async def _call_tool(self, ctx, params) -> CallToolResult:
         n = self.agent_name
-        name = params.name
         arguments = params.arguments or {}
 
-        if name in (f"{n}_run", f"{n}_run_async"):
+        def reply(text: str, is_error: bool = False) -> CallToolResult:
+            return CallToolResult(content=[TextContent(type="text", text=text)], isError=is_error)
+
+        if params.name in (f"{n}_run", f"{n}_run_async"):
             try:
                 workdir = resolve_workdir(arguments.get("workdir") or self.default_workdir)
             except ValueError as e:
-                return CallToolResult(content=[TextContent(type="text", text=f"error: {e}")], isError=True)
+                return reply(f"error: {e}", is_error=True)
             os.makedirs(workdir, exist_ok=True)
+            sync = params.name == f"{n}_run"
+            minutes = min(SYNC_MAX_MINUTES, MAX_MINUTES) if sync else MAX_MINUTES
+            job_id = self._start(arguments["prompt"], workdir, minutes, **self._extra_args(arguments))
+            if not sync:
+                return reply(job_id)
+            return reply(await self._wait(job_id, minutes * 60 + GRACE_SECONDS + 5))
 
-        if name == f"{n}_run":
-            text = self._invoke_sync(arguments["prompt"], workdir, **self._extra_args(arguments))
-            return CallToolResult(content=[TextContent(type="text", text=text)])
-
-        if name == f"{n}_run_async":
-            job_id = uuid.uuid4().hex[:8]
-            self._invoke_async(job_id, arguments["prompt"], workdir, **self._extra_args(arguments))
-            meta = self._extract_meta(job_id)
-            self._job_state[job_id] = {"status": "running", "workdir": workdir, **meta}
-            self._persist_jobs()
-            return CallToolResult(content=[TextContent(type="text", text=job_id)])
-
-        if name == f"{n}_done":
-            return CallToolResult(content=[TextContent(type="text", text=self._poll(arguments["job_id"]))])
-
-        raise ValueError(f"Herramienta desconocida: {name}")
-
-    def _poll_popen(self, job_id: str) -> str:
-        """Implementación estándar de _poll para agentes basados en subprocess.Popen.
-        Espera tupla (proc, log_path, workdir, ...) en self._jobs."""
-        entry = self._jobs.get(job_id)
-        if entry is None:
-            state = self._job_state.get(job_id)
-            if state:
-                return self._status_to_response(state["status"])
-            return f"error: job {job_id} no encontrado"
-
-        result = self._poll_reconstructed(job_id, entry)
-        if result is not None:
-            return result
-
-        proc, log_path, workdir = entry[0], entry[1], entry[2]
-        ret = proc.poll()
-        if ret is None:
-            return "pendiente"
-        self._update_job_state(job_id, "done" if ret == 0 else "error")
-        del self._jobs[job_id]
-        if ret == 0:
-            return "listo"
-        log_msg = "(log no disponible)"
-        if log_path:
-            try:
-                with open(log_path) as f:
-                    log_msg = f.read()[-2000:]
-            except FileNotFoundError:
-                log_msg = "(log eliminado, posible reinicio del sistema)"
-        return f"error: rc={ret}\n{log_msg}"
-
-    @abstractmethod
-    def _invoke_sync(self, prompt: str, workdir: str, **kwargs) -> str:
-        ...
-
-    @abstractmethod
-    def _invoke_async(self, job_id: str, prompt: str, workdir: str, **kwargs) -> None:
-        ...
-
-    @abstractmethod
-    def _poll(self, job_id: str) -> str:
-        ...
+        if params.name == f"{n}_done":
+            return reply(self._poll(arguments["job_id"]))
+        if params.name == f"{n}_cancel":
+            return reply(await self._cancel(arguments["job_id"]))
+        raise ValueError(f"Herramienta desconocida: {params.name}")
 
     async def main(self):
         async with stdio_server() as (read_stream, write_stream):
