@@ -4,9 +4,10 @@ El `opencode` falso ejecuta el prompt como órdenes de bash, de modo que cada te
 decide qué imprime el agente, cuánto tarda y con qué código sale.
 """
 import asyncio
-import glob
+import json
 import os
 import shutil
+import signal
 import sys
 import time
 from types import SimpleNamespace
@@ -21,15 +22,16 @@ eval "${@: -1}"
 
 
 class Corral:
-    """Una instancia del servidor. `restart()` simula reiniciar Claude Code."""
+    """Una sesión de Claude Code. `session()` abre otra; `restart()` cambia a una nueva."""
 
     def __init__(self, module, tmp_path):
         self.module = module
         self.tmp_path = tmp_path
         self.workdir = tmp_path / "workdir"
-        self.procs = []
-        self.job_ids = []
         self.server = module.OpenCodeMCP()
+
+    def session(self):
+        return Corral(self.module, self.tmp_path)
 
     def restart(self):
         self.server = self.module.OpenCodeMCP()
@@ -43,35 +45,59 @@ class Corral:
         return self.call("run", prompt=prompt, workdir=str(workdir or self.workdir), **kwargs)
 
     def start(self, prompt, workdir=None, **kwargs):
-        started = self.tmp_path / "args"
-        started.unlink(missing_ok=True)
-        job_id = self.call("run_async", prompt=prompt, workdir=str(workdir or self.workdir), **kwargs)
-        self.job_ids.append(job_id)
-        proc = self.server._jobs[job_id][0]
-        self.procs.append(proc)
-        # Hasta que el agente arranca, /proc puede mostrar vacío el nombre del wrapper
-        while proc.poll() is None and not started.exists():
-            time.sleep(0.001)
-        return job_id
+        return self.call("run_async", prompt=prompt, workdir=str(workdir or self.workdir), **kwargs)
 
     def done(self, job_id):
         return self.call("done", job_id=job_id)
 
-    def wait(self, job_id, timeout=10):
+    def cancel(self, job_id):
+        return self.call("cancel", job_id=job_id)
+
+    def wait(self, job_id, timeout=15):
         limit = time.monotonic() + timeout
         while (answer := self.done(job_id)) == "pendiente":
             assert time.monotonic() < limit, f"job {job_id} sin terminar en {timeout} s"
             time.sleep(0.02)
         return answer
 
-    def output(self, workdir=None):
-        return ((workdir or self.workdir) / "output.md").read_text()
+    def job_dir(self, job_id):
+        return self.home / ".local/share/corral/jobs" / job_id
+
+    def state(self, job_id):
+        return json.loads((self.job_dir(job_id) / "estado.json").read_text())
+
+    @property
+    def home(self):
+        return self.tmp_path / "home"
 
     def fake_args(self):
         return (self.tmp_path / "args").read_text().splitlines()
 
     def fake_env(self):
         return dict(l.split("=", 1) for l in (self.tmp_path / "env").read_text().splitlines() if "=" in l)
+
+
+def answer_text(answer):
+    """Contenido del fichero que indica una respuesta "listo: <ruta>"."""
+    status, _, path = answer.partition(": ")
+    assert status == "listo", answer
+    with open(path) as f:
+        return f.read()
+
+
+def wait_until(condition, timeout=10):
+    limit = time.monotonic() + timeout
+    while not condition():
+        assert time.monotonic() < limit, "condición no cumplida a tiempo"
+        time.sleep(0.02)
+
+
+def alive(pid):
+    try:
+        with open(f"/proc/{pid}/stat") as f:
+            return f.read().rsplit(")", 1)[1].split()[0] != "Z"
+    except FileNotFoundError:
+        return False
 
 
 @pytest.fixture
@@ -84,7 +110,7 @@ def corral(tmp_path, monkeypatch):
     fake.write_text(FAKE_OPENCODE)
     fake.chmod(0o755)
 
-    for name in ("CORRAL_OPENCODE_MODEL", "CORRAL_OPENCODE_VARIANT"):
+    for name in ("CORRAL_OPENCODE_MODEL", "CORRAL_OPENCODE_VARIANT", "CORRAL_MAX_MINUTES"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("NVM_DIR", str(tmp_path / "sin-nvm"))  # nvm antepondría el opencode real
@@ -94,26 +120,21 @@ def corral(tmp_path, monkeypatch):
     assert shutil.which("opencode") == str(fake)
 
     # Se importan de nuevo para que lean este entorno
-    for name in ("base", "opencode_mcp"):
+    for name in ("base", "job_runner", "opencode_mcp"):
         sys.modules.pop(name, None)
     import base
     import opencode_mcp
 
-    assert base.CORRAL_DATA_DIR.startswith(str(home))
+    assert base.JOBS_DIR.startswith(str(home))
     c = Corral(opencode_mcp, tmp_path)
     yield c
 
-    # Libera a los agentes que sigan esperando: matar el wrapper no los detiene
-    for directory in tmp_path.iterdir():
-        if directory.is_dir():
-            (directory / "seguir").touch()
-    for proc in c.procs:
-        if proc.poll() is None:
-            proc.kill()
-        proc.wait()
-    leftovers = [f"/tmp/opencode_sync_{os.getpid()}.log", f"/tmp/opencode_prompt_{os.getpid()}.txt"]
-    for job_id in c.job_ids:
-        leftovers += glob.glob(f"/tmp/opencode_*_{job_id}.*")
-    for path in leftovers:
-        if os.path.exists(path):
-            os.remove(path)
+    # Ningún proceso del test debe sobrevivirle: todos llevan su tmp_path en el entorno
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            with open(f"/proc/{pid}/environ", "rb") as f:
+                ours = f"FAKE_ARGS={tmp_path}/".encode() in f.read()
+            if ours and int(pid) != os.getpid():
+                os.kill(int(pid), signal.SIGKILL)
+        except (PermissionError, FileNotFoundError, ProcessLookupError):
+            pass

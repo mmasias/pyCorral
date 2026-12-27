@@ -11,7 +11,7 @@ set -euo pipefail
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DEST="$HOME/mcp-servers"
 PY="$DEST/.venv/bin/python"
-FILES=(base.py opencode_mcp.py opencode-wrapper.sh opencode-config/AGENTS.md opencode-config/opencode.json)
+FILES=(base.py job_runner.py opencode_mcp.py opencode-wrapper.sh opencode-config/AGENTS.md opencode-config/opencode.json)
 
 # Puede ejecutarse desde una shell sin nvm cargado. nvm.sh no admite set -eu.
 export NVM_DIR="${NVM_DIR:-$HOME/.nvm}"

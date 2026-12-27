@@ -113,7 +113,7 @@ El sistema opera bajo una separación de responsabilidades clara:
 ```
 Claude Code (orquestador)
 │
-└── opencode_run / opencode_run_async / opencode_done
+└── opencode_run / opencode_run_async / opencode_done / opencode_cancel
         └── opencode_mcp.py  ->  opencode-wrapper.sh  ->  OpenCode  ->  proveedor elegido
 ```
 
@@ -138,18 +138,31 @@ Esto elimina la dependencia de flujos de texto volátiles y permite verificació
 |---|---|---|
 | `opencode_run` | Síncrono | Bloquea hasta terminar, con un máximo de 5 minutos |
 | `opencode_run_async` | Asíncrono | Devuelve `job_id` inmediatamente |
-| `opencode_done` | Consulta | Devuelve "pendiente", "listo" o "error: ..." |
+| `opencode_done` | Consulta | Devuelve "pendiente", "listo: `<ruta>`", "cancelado" o "error: ..." |
+| `opencode_cancel` | Cancelación | Detiene el encargo y todos los procesos que haya lanzado |
 
-`output.md` recoge en el workdir la respuesta final del agente. Los ficheros que el encargo pida crear aparecen aparte, también en el workdir. Los tokens se imputan al proveedor del modelo elegido.
+Un encargo asíncrono se detiene solo a los 15 minutos (`CORRAL_MAX_MINUTES`). Sigue en marcha aunque se cierre Claude Code, y se puede consultar o cancelar desde cualquier sesión.
+
+Cada encargo tiene su carpeta, separada del workdir:
+
+```
+~/.local/share/corral/jobs/<job_id>/
+├── encargo.md    prompt recibido
+├── estado.json   agente, workdir, proceso, inicio
+├── output.md     lo que imprime el agente: es la ruta que devuelve "listo"
+├── log           salida de error
+└── resultado     código de salida, "tiempo" o "cancelado"
+```
+
+En el workdir solo aparecen los ficheros que el encargo pida crear. Las carpetas de encargos terminados se borran a los 7 días de su última actividad, al arrancar el servidor. Los tokens se imputan al proveedor del modelo elegido.
 
 ### Limitaciones actuales
 
 | Limitación            | Descripción                                                                                 |
 |---|---|
-| Logs de error en /tmp | El estado de los jobs persiste entre reinicios en `~/.local/share/corral/`. Los detalles de error (logs en `/tmp`) pueden perderse si el SO reinicia antes de que el job sea consultado. En macOS, un job en curso no se recupera al reiniciar el servidor. |
 | Sin retry automático  | Si un agente falla a mitad de tarea, no hay rollback ni reintento.                         |
 | Sin observabilidad    | No hay logs estructurados del ciclo de vida de cada job.                                    |
-| Concurrencia entre sesiones | Dos sesiones de Claude Code que delegan a la vez comparten el fichero de estado y pueden pisarse los jobs. |
+| Cancelación en macOS | Un proceso que haya perdido a su padre puede sobrevivir a la cancelación. En Linux también se detiene. |
 | Aislamiento por convención | Se rechaza como workdir el directorio personal y los que lo contienen. Dentro de un workdir válido, los límites son normas para el agente, no un aislamiento del sistema. |
 
 ## ¿Para qué?
@@ -172,7 +185,7 @@ opencode_done(job_b)
 # revisar y ensamblar
 ```
 
-Un workdir por encargo: `output.md` se sobrescribe entre jobs que comparten directorio.
+Un workdir por encargo simultáneo, para que los agentes no se pisen los ficheros que crean.
 
 ### Extensibilidad sin dependencia de proveedor
 
@@ -204,7 +217,7 @@ python3 -m venv .venv
 .venv/bin/pytest
 ```
 
-Prueban el servidor y el wrapper reales con un `opencode` falso, sin red ni modelo, en unos segundos. Los marcados `xfail` son fallos conocidos, con su issue: al corregir uno, la suite avisa para que se quite la marca. Necesitan Linux, porque la recuperación de jobs lee `/proc`.
+Prueban el servidor y el wrapper reales con un `opencode` falso, sin red ni modelo, en menos de medio minuto. Un fallo conocido se marca `xfail` con su issue: al corregirlo, la suite avisa para que se quite la marca. Necesitan Linux, porque comprueban los procesos en `/proc`.
 
 ## Diagnóstico de problemas frecuentes
 

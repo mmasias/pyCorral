@@ -17,6 +17,5 @@ export OPENCODE_CONFIG_DIR="$CONF"
 export OPENCODE_DISABLE_CLAUDE_CODE_PROMPT=1
 
 PROMPT="$(cat "$1")"
-rm -f "$1"
 
 opencode --log-level ERROR -m "$MODEL" run --variant "$VARIANT" "$PROMPT"
