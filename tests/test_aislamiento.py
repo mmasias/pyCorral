@@ -116,9 +116,16 @@ def test_carpeta_del_sistema_oculta(corral, path):
     assert answer.split() == ["tmpfs", "fin"]
 
 
-def test_no_recibe_las_variables_de_la_sesion_del_gallo(corral, monkeypatch):
-    monkeypatch.setenv("CLAUDE_CODE_MESSAGING_TOKEN", "testigo")
-    assert "testigo" not in answer_text(corral.run("env"))
+@pytest.mark.parametrize("sandbox", ["", "no"])
+def test_solo_recibe_las_variables_permitidas(corral, monkeypatch, sandbox):
+    monkeypatch.setenv("CORRAL_OPENCODE_SANDBOX", sandbox)
+    monkeypatch.setenv("CORRAL_OPENCODE_ENV", "CLAVE_NECESARIA:OTRA")
+    monkeypatch.setenv("CLAVE_NECESARIA", "permitida")
+    for name in ("CLAUDE_CODE_MESSAGING_TOKEN", "ANTHROPIC_API_KEY", "GITHUB_TOKEN", "SSH_AUTH_SOCK"):
+        monkeypatch.setenv(name, "testigo")
+    answer = answer_text(corral.run("env"))
+    assert "testigo" not in answer
+    assert "CLAVE_NECESARIA=permitida" in answer and "PATH=" in answer and "HOME=" in answer
 
 
 def test_ve_la_configuracion_de_opencode_sin_poder_cambiarla(corral):
@@ -127,6 +134,16 @@ def test_ve_la_configuracion_de_opencode_sin_poder_cambiarla(corral):
     (config / "opencode.json").write_text("{}\n")
     answer = answer_text(corral.run("cat ~/.config/opencode/opencode.json; echo x > ~/.config/opencode/x || echo no"))
     assert answer.split() == ["{}", "no"]
+
+
+@pytest.mark.parametrize("name", ["models.json", "version"])
+def test_recibe_una_copia_del_catalogo_de_modelos(corral, name):
+    cache = corral.home / ".cache/opencode"
+    cache.mkdir(parents=True)
+    (cache / name).write_text("catálogo\n")
+    answer = answer_text(corral.run(f"cat ~/.cache/opencode/{name}; echo otro > ~/.cache/opencode/{name}; echo $?"))
+    assert answer.split() == ["catálogo", "0"]
+    assert (cache / name).read_text() == "catálogo\n"
 
 
 def test_no_ve_los_encargos_ni_las_sesiones_de_opencode(corral):
@@ -153,12 +170,14 @@ def test_rutas_de_lectura_adicionales(corral, vecino, monkeypatch):
     assert "secreto" in answer and "solo lectura" in answer
 
 
-def test_sin_bwrap_no_se_ejecuta(corral):
+@pytest.mark.parametrize("content", ["#!/bin/sh\nexit 1\n", "#!/no/existe\n"], ids=["no funciona", "no está"])
+def test_sin_bwrap_no_se_ejecuta(corral, content):
     fake = corral.tmp_path / "node/bin/bwrap"
-    fake.write_text("#!/bin/sh\nexit 1\n")
+    fake.write_text(content)
     fake.chmod(0o755)
-    answer = corral.run("echo hola")
+    answer = corral.run("echo hola > prueba")
     assert answer.startswith("error: rc=1") and "bubblewrap" in answer
+    assert not (corral.workdir / "prueba").exists(), "el agente ha llegado a ejecutarse"
 
 
 def test_desactivado_a_proposito_deja_aviso(corral, vecino, monkeypatch):

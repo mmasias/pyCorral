@@ -14,8 +14,19 @@ VARIANT="${2:-${CORRAL_OPENCODE_VARIANT:-low}}"
 CONF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/opencode-config"
 [ -s "$CONF/AGENTS.md" ] || { echo "Falta el contrato del becario: $CONF/AGENTS.md. Ejecutar setup.sh" >&2; exit 1; }
 export OPENCODE_CONFIG_DIR="$CONF"
-unset "${!CLAUDE@}"  # datos de la sesión del gallo, con su token de mensajería
 export OPENCODE_DISABLE_CLAUDE_CODE_PROMPT=1
+
+# El becario solo recibe estas variables: en la terminal del usuario puede haber claves de
+# otros servicios. CORRAL_OPENCODE_ENV permite añadir nombres, separados por :
+for name in $(compgen -e); do
+    case ":${CORRAL_OPENCODE_ENV:-}:" in *":$name:"*) continue ;; esac
+    case "$name" in
+        PATH|HOME|USER|LOGNAME|SHELL|TERM|TZ|LANG|LANGUAGE|LC_*|PWD|JAVA_HOME) ;;
+        HTTP_PROXY|HTTPS_PROXY|NO_PROXY|http_proxy|https_proxy|no_proxy) ;;
+        OPENCODE_*|CORRAL_*) ;;
+        *) unset "$name" ;;
+    esac
+done
 
 PROMPT="$(cat "$1")"
 
@@ -54,6 +65,15 @@ else
     [ -d "$HOME/.config/opencode" ] || { echo "Falta ~/.config/opencode: abrir opencode una vez para que la cree" >&2; exit 1; }
     see "$HOME/.config/opencode"
 
+    # Copia del catálogo de modelos. Sin ella solo conoce los que trae incorporados hasta que
+    # descarga el resto, y el encargo falla a ratos con ProviderModelNotFoundError
+    for f in models.json version; do
+        if [ -s "$HOME/.cache/opencode/$f" ]; then
+            exec {fd}<"$HOME/.cache/opencode/$f"
+            BOX+=(--file "$fd" "$HOME/.cache/opencode/$f")
+        fi
+    done
+
     # Intérpretes que usan los entornos creados con uv, y lo que añada el usuario
     see "$HOME/.local/share/uv/python"
     IFS=: read -ra EXTRA <<<"${CORRAL_OPENCODE_READ:-}"
@@ -63,4 +83,4 @@ else
 fi
 
 # (con el bash 3.2 de macOS, una lista vacía sin este + da error)
-${BOX[@]+"${BOX[@]}"} opencode --log-level ERROR -m "$MODEL" run --variant "$VARIANT" "$PROMPT"
+${BOX[@]+"${BOX[@]}"} opencode --print-logs --log-level ERROR -m "$MODEL" run --variant "$VARIANT" "$PROMPT"

@@ -73,22 +73,28 @@ Los cambios se hacen en el repo y se despliegan con `./setup.sh`.
 En Linux, cada encargo se ejecuta dentro de `bwrap` (paquete `bubblewrap`) y lo impone el sistema, no una instrucción:
 
 - lee y escribe en su `workdir`; el resto del sistema está en solo lectura;
-- las carpetas personales, `/tmp` y `/run` aparecen vacías, salvo lo que necesita OpenCode: su programa, su configuración, su credencial y los intérpretes de `uv`;
-- no ve otros procesos, otros encargos ni las sesiones de OpenCode, y no puede ganar privilegios.
+- las carpetas personales, `/tmp` y `/run` aparecen vacías, salvo lo que necesita OpenCode: su programa, su configuración, su credencial, una copia de su catálogo de modelos y los intérpretes de `uv`;
+- no ve otros procesos, otros encargos ni las sesiones de OpenCode, y no puede ganar privilegios;
+- de las variables de entorno solo recibe las básicas (`PATH`, `HOME`, idioma, proxy, `JAVA_HOME`) y las `OPENCODE_*` y `CORRAL_*`.
 
 Consecuencias:
 
 - El `workdir` tiene que contener todo lo necesario. Un worktree o un subdirectorio de un repo no ven el `.git` ni los `AGENTS.md` y `CLAUDE.md` de más arriba.
 - `CORRAL_OPENCODE_READ` añade rutas en solo lectura, separadas por `:`. Hace falta si el proyecto usa herramientas o cachés de la carpeta personal, como un JDK de SDKMAN, `~/.m2`, `~/.npm` o `~/.cargo`. Sin ellas, se descargan en cada encargo o fallan.
+- **Las claves de proveedor en variables de entorno ya no llegan** (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`...): el encargo falla por falta de autenticación. Guardarla con `opencode auth login`, o dejar pasar la variable con `CORRAL_OPENCODE_ENV`, que admite varios nombres separados por `:`.
+- Estas variables `CORRAL_*` se leen al arrancar el servidor: después de cambiarlas hay que reiniciar Claude Code.
+- `git` por ssh no funciona dentro de un encargo: no ve las claves ni el agente de ssh. Descargar antes lo que haga falta.
+- Si `XDG_CONFIG_HOME` o `XDG_DATA_HOME` apuntan a otro sitio, el encargo falla: OpenCode tiene que estar en las rutas por defecto, `~/.config/opencode` y `~/.local/share/opencode`.
 - Sin `bwrap`, el encargo no se ejecuta. `CORRAL_OPENCODE_SANDBOX=no` lo desactiva y deja un aviso en el `log`.
 
 Límites conocidos:
 
-- **La red está abierta:** el becario necesita llegar a su proveedor. También alcanza los servicios locales (`localhost`) y puede enviar fuera lo que lee.
+- **Salida a internet:** la red está abierta porque el becario necesita llegar a su proveedor, así que puede enviar fuera lo que lee.
+- **Servicios en `localhost`:** alcanza cualquiera que esté escuchando en la máquina, como una base de datos de desarrollo.
 - **El socket abstracto de X11** (`@/tmp/.X11-unix/X0`) sigue visible, porque va con la red. Lo protege la autorización del servidor X, cuya clave el becario no ve; con `xhost +` quedaría abierto.
 - **Lee lo que el sistema deja leer a cualquiera** fuera de esas carpetas, como `/opt`, `/srv` o `/var`.
-- **Puede leer la credencial de OpenCode** y su configuración: las necesita para funcionar.
-- **Hereda las variables de entorno,** salvo las que empiezan por `CLAUDE`. No conviene tener secretos en ellas.
+- **Puede leer las credenciales guardadas en OpenCode,** las de todos sus proveedores, y su configuración: están en ficheros que necesita para funcionar.
+- **Recibe la dirección del proxy completa** (`HTTPS_PROXY` y similares), con su usuario y su clave si los lleva: sin ella no podría salir a internet.
 - **En macOS no hay aislamiento:** se ejecuta igual, con el aviso en el `log`.
 
 ### Permisos
@@ -270,11 +276,11 @@ El servidor MCP lee el entorno una sola vez, al arrancar. Hay que reiniciar Clau
 
 ### OpenCode no puede leer otro directorio
 
-OpenCode rechaza los accesos fuera de su workdir. Si el encargo necesita un repo, el workdir debe ser ese repo.
+Es lo previsto: el encargo está aislado y solo ve su workdir. Si necesita un repo, el workdir debe ser la raíz de ese repo. Para herramientas de fuera, `CORRAL_OPENCODE_READ`. Ver [Aislamiento del becario](#aislamiento-del-becario).
 
 ### `error: job no encontrado`
 
-El `job_id` nunca existió, ya estaba resuelto cuando se reinició el servidor o lo pisó otra sesión simultánea (ver limitaciones).
+El `job_id` está mal escrito, o el encargo terminó hace más de 7 días y se ha borrado. Reiniciar el servidor o abrir otra sesión no pierde encargos.
 
 ## Desarrollar con CORRAL
 
@@ -305,7 +311,7 @@ Hasta diciembre de 2026 hubo servidores para Gemini, Kiro y Ollama (`ollama`, `q
 
 CORRAL funciona de forma autónoma, pero combinado con [myClaudeContext](https://github.com/mmasias/myClaudeContext-template) la ecuación se completa: myClaudeContext aporta memoria persistente y contexto sincronizado entre máquinas; CORRAL aporta la invocación en tiempo real de agentes subordinados.
 
-Las normas que recibe OpenCode se describen en [Contrato del becario](#contrato-del-becario). El `workdir` que CORRAL le pasa determina qué normas de proyecto recibe.
+Las normas que recibe OpenCode se describen en [Contrato del becario](#contrato-del-becario). El `workdir` que CORRAL le pasa determina qué normas de proyecto recibe: solo las que están dentro de él.
 
 ## About
 
