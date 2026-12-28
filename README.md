@@ -25,6 +25,16 @@ Casos de uso típicos:
 - Paralelizar subtareas independientes (varios agentes en paralelo).
 - Mantener control total sobre datos y costes (frente a SaaS de orquestación).
 
+## Arquitectura
+
+![Piezas de CORRAL](images/modelosUML/arquitectura.svg)
+
+Un encargo, de principio a fin:
+
+![Secuencia de un encargo](images/modelosUML/encargo.svg)
+
+Lo que ve cada agente está en [Aislamiento del becario](#aislamiento-del-becario). Las fuentes están en `modelosUML/`; para regenerar las imágenes, `plantuml -tsvg -o ../images/modelosUML modelosUML/*.puml`.
+
 ## Instalación
 
 ### Requisitos
@@ -91,13 +101,15 @@ Los cambios se hacen en el repo y se despliegan con `./setup.sh`.
 
 ### Aislamiento del becario
 
+![Qué ve un agente aislado](images/modelosUML/aislamiento.svg)
+
 En Linux, cada encargo se ejecuta dentro de `bwrap` (paquete `bubblewrap`) y lo impone el sistema, no una instrucción:
 
 - lee y escribe en su `workdir`;
 - parte de un sistema vacío y solo ve lo que se le nombra: `/usr` y `/etc`, en solo lectura, y lo que necesita el agente, que es su programa, su configuración, su credencial, los intérpretes de `uv` y, en OpenCode, una copia de su catálogo de modelos;
 - su carpeta personal, `/tmp` y `/run` son propias, temporales y sin lo del usuario;
 - no ve otros procesos, su memoria compartida, otros encargos, las sesiones personales ni las credenciales del otro agente, y no puede ganar privilegios;
-- de las variables de entorno solo recibe las básicas (`PATH`, `HOME`, idioma, proxy, `JAVA_HOME`) y, en OpenCode, las `OPENCODE_*`.
+- de las variables de entorno solo recibe las básicas (como `PATH`, `HOME`, idioma, proxy o `JAVA_HOME`) y, en OpenCode, las `OPENCODE_*`.
 
 La parte común está en `servers/aislar.sh`; cada wrapper añade solo lo de su agente. Las variables que siguen existen también con `VIBE` en lugar de `OPENCODE`, salvo `CORRAL_OPENCODE_SANDBOX`.
 

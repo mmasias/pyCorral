@@ -1,0 +1,46 @@
+@startuml encargo
+!include estilo.iuml
+
+title Un encargo, de principio a fin
+
+participant "Claude Code\n(gallo)" as g
+participant "Servidor MCP\n(base.py)" as s
+participant "Vigilante\n(job_runner.py)" as v
+participant "Wrapper" as w
+participant "Gallina aislada\n(OpenCode o Vibe)" as a
+
+g -> s : run_async(prompt, workdir, variant)
+s -> s : comprueba el workdir\ncrea la carpeta del encargo
+s -> v : lanza
+s --> g : job_id
+v -> w : lanza
+w -> w : filtra variables\nprepara bwrap
+w -> a : ejecuta con el prompt y su contrato
+a -> a : trabaja en el workdir
+
+loop mientras no termine
+  g -> s : done(job_id)
+  s --> g : pendiente
+end
+
+alt termina
+  a --> v : código de salida
+else 15 minutos (5 con run)
+  v -> a : detiene todos los procesos
+else cancel(job_id)
+  g -> s : cancel(job_id)
+  s -> v : SIGTERM
+  v -> a : detiene todos los procesos
+end
+v -> v : escribe el resultado
+
+g -> s : done(job_id)
+s --> g : listo: <ruta>, cancelado o error: <causa>
+g -> g : abre la respuesta y verifica el trabajo
+
+note over s, v
+El estado está en ficheros: el encargo sigue
+aunque se cierre Claude Code y puede
+consultarlo otra sesión.
+end note
+@enduml

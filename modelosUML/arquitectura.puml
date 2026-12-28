@@ -1,0 +1,44 @@
+@startuml arquitectura
+!include estilo.iuml
+
+title CORRAL: piezas
+
+rectangle "Claude Code\n(gallo: decide, encarga y verifica)" as gallo
+
+rectangle "Servidores MCP, en <U+007E>/mcp-servers" as servidores {
+  rectangle "opencode_mcp.py" as ocmcp
+  rectangle "vibe_mcp.py" as vbmcp
+  rectangle "base.py\nherramientas run, run_async, done y cancel" as base
+  rectangle "job_runner.py\nuno por encargo: tiempo máximo y cancelación" as runner
+  rectangle "opencode-wrapper.sh" as ocw
+  rectangle "vibe-wrapper.sh" as vbw
+  rectangle "aislar.sh\nlo común del aislamiento" as aislar
+}
+
+rectangle "Aislamiento con bwrap, uno por encargo\n(sin él en macOS o con SANDBOX=no: solo OpenCode)" as cajas #E8F5E9 {
+  rectangle "OpenCode\n(gallina)" as oc
+  rectangle "Vibe\n(gallina)" as vb
+}
+
+rectangle "Encargo\n<U+007E>/.local/share/corral/jobs/<id>" as job #E3F2FD
+rectangle "workdir" as wd #E3F2FD
+rectangle "Proveedor del modelo" as prov
+
+gallo --> ocmcp : MCP
+gallo --> vbmcp : MCP
+ocmcp --|> base
+vbmcp --|> base
+base --> runner : lanza
+runner --> ocw
+runner --> vbw
+ocw ..> aislar : usa
+vbw ..> aislar : usa
+ocw --> oc
+vbw --> vb
+base --> job : prompt y estado
+runner --> job : respuesta, log y resultado
+oc --> wd : lee y escribe
+vb --> wd : lee y escribe
+oc --> prov : su credencial
+vb --> prov : su credencial
+@enduml

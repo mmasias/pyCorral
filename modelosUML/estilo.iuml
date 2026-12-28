@@ -1,0 +1,9 @@
+skinparam defaultFontName sans-serif
+skinparam shadowing false
+skinparam ArrowColor #616161
+skinparam RectangleBorderColor #424242
+skinparam RectangleBackgroundColor #FEFEFE
+skinparam ParticipantBorderColor #424242
+skinparam ParticipantBackgroundColor #FEFEFE
+skinparam NoteBackgroundColor #FFFDE7
+skinparam NoteBorderColor #F9A825
