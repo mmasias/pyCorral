@@ -136,13 +136,14 @@ def test_ve_la_configuracion_de_opencode_sin_poder_cambiarla(corral):
     assert answer.split() == ["{}", "no"]
 
 
-def test_recibe_una_copia_del_catalogo_de_modelos(corral):
+@pytest.mark.parametrize("name", ["models.json", "version"])
+def test_recibe_una_copia_del_catalogo_de_modelos(corral, name):
     cache = corral.home / ".cache/opencode"
     cache.mkdir(parents=True)
-    (cache / "models.json").write_text("catálogo\n")
-    answer = answer_text(corral.run("cat ~/.cache/opencode/models.json; echo otro > ~/.cache/opencode/models.json; echo $?"))
+    (cache / name).write_text("catálogo\n")
+    answer = answer_text(corral.run(f"cat ~/.cache/opencode/{name}; echo otro > ~/.cache/opencode/{name}; echo $?"))
     assert answer.split() == ["catálogo", "0"]
-    assert (cache / "models.json").read_text() == "catálogo\n"
+    assert (cache / name).read_text() == "catálogo\n"
 
 
 def test_no_ve_los_encargos_ni_las_sesiones_de_opencode(corral):

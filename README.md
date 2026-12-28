@@ -73,7 +73,7 @@ Los cambios se hacen en el repo y se despliegan con `./setup.sh`.
 En Linux, cada encargo se ejecuta dentro de `bwrap` (paquete `bubblewrap`) y lo impone el sistema, no una instrucción:
 
 - lee y escribe en su `workdir`; el resto del sistema está en solo lectura;
-- las carpetas personales, `/tmp` y `/run` aparecen vacías, salvo lo que necesita OpenCode: su programa, su configuración, su credencial y los intérpretes de `uv`;
+- las carpetas personales, `/tmp` y `/run` aparecen vacías, salvo lo que necesita OpenCode: su programa, su configuración, su credencial, una copia de su catálogo de modelos y los intérpretes de `uv`;
 - no ve otros procesos, otros encargos ni las sesiones de OpenCode, y no puede ganar privilegios;
 - de las variables de entorno solo recibe las básicas (`PATH`, `HOME`, idioma, proxy, `JAVA_HOME`) y las `OPENCODE_*` y `CORRAL_*`.
 
@@ -82,6 +82,9 @@ Consecuencias:
 - El `workdir` tiene que contener todo lo necesario. Un worktree o un subdirectorio de un repo no ven el `.git` ni los `AGENTS.md` y `CLAUDE.md` de más arriba.
 - `CORRAL_OPENCODE_READ` añade rutas en solo lectura, separadas por `:`. Hace falta si el proyecto usa herramientas o cachés de la carpeta personal, como un JDK de SDKMAN, `~/.m2`, `~/.npm` o `~/.cargo`. Sin ellas, se descargan en cada encargo o fallan.
 - **Las claves de proveedor en variables de entorno ya no llegan** (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`...): el encargo falla por falta de autenticación. Guardarla con `opencode auth login`, o dejar pasar la variable con `CORRAL_OPENCODE_ENV`, que admite varios nombres separados por `:`.
+- Estas variables `CORRAL_*` se leen al arrancar el servidor: después de cambiarlas hay que reiniciar Claude Code.
+- `git` por ssh no funciona dentro de un encargo: no ve las claves ni el agente de ssh. Descargar antes lo que haga falta.
+- Si `XDG_CONFIG_HOME` o `XDG_DATA_HOME` apuntan a otro sitio, el encargo falla: OpenCode tiene que estar en las rutas por defecto, `~/.config/opencode` y `~/.local/share/opencode`.
 - Sin `bwrap`, el encargo no se ejecuta. `CORRAL_OPENCODE_SANDBOX=no` lo desactiva y deja un aviso en el `log`.
 
 Límites conocidos:
@@ -91,6 +94,7 @@ Límites conocidos:
 - **El socket abstracto de X11** (`@/tmp/.X11-unix/X0`) sigue visible, porque va con la red. Lo protege la autorización del servidor X, cuya clave el becario no ve; con `xhost +` quedaría abierto.
 - **Lee lo que el sistema deja leer a cualquiera** fuera de esas carpetas, como `/opt`, `/srv` o `/var`.
 - **Puede leer las credenciales guardadas en OpenCode,** las de todos sus proveedores, y su configuración: están en ficheros que necesita para funcionar.
+- **Recibe la dirección del proxy completa** (`HTTPS_PROXY` y similares), con su usuario y su clave si los lleva: sin ella no podría salir a internet.
 - **En macOS no hay aislamiento:** se ejecuta igual, con el aviso en el `log`.
 
 ### Permisos
