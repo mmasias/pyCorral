@@ -40,6 +40,8 @@ Todo lo de este apartado se hace en la original: base, pausa y contrato.
 
 **Una copia del proyecto por gallina,** hecha después de preparar la base y el contrato (`cp -a proyecto gallina-codigo`). Desde ese momento, la original no se toca hasta el cierre, salvo para corregir el contrato. Un worktree no sirve: su `.git` está fuera de la carpeta y la gallina no lo ve. La gallina solo ve su directorio de trabajo, así que todo va dentro: encargo, documentos y entorno con las dependencias instaladas. Un entorno de Python copiado conserva las rutas del original: usa `.venv/bin/python -m pytest`, no `.venv/bin/pytest`.
 
+**Cada encargo empieza en una carpeta nueva,** también las revisiones: créala vacía y copia solo lo que toca. Si quedan restos de otro encargo, la gallina los leerá como si fueran parte del suyo. La excepción es una corrección, que sigue en la copia de quien la escribió.
+
 Los ficheros comunes, como el que monta la aplicación, los toca una sola gallina, y su encargo lo dice.
 
 El encargo se guarda como `ENCARGO.md` en la raíz de su copia:
