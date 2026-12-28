@@ -27,13 +27,20 @@ Casos de uso típicos:
 
 ## Arquitectura
 
+El sistema opera bajo una separación de responsabilidades clara:
+
+| Control Plane              | Data Plane                                  |
+|---|---|
+| **Claude Code**           | **OpenCode, Vibe**                          |
+| Decide, planifica, delega y ensambla. Es la unidad de razonamiento. | Ejecutan subproblemas acotados, producen artefactos y terminan sin estado persistente. No saben que están siendo orquestados. |
+
 ![Piezas de CORRAL](images/modelosUML/arquitectura.svg)
 
 Un encargo, de principio a fin:
 
 ![Secuencia de un encargo](images/modelosUML/encargo.svg)
 
-Lo que ve cada agente está en [Aislamiento del becario](#aislamiento-del-becario). Las fuentes están en `modelosUML/`; para regenerar las imágenes, `plantuml -tsvg -o ../images/modelosUML modelosUML/*.puml`.
+Las fuentes están en `modelosUML/`; para regenerar las imágenes, `plantuml -tsvg -o ../images/modelosUML modelosUML/*.puml`.
 
 ## Instalación
 
@@ -69,23 +76,7 @@ Los proveedores retiran modelos sin aviso. Si los encargos empiezan a fallar, re
 
 ### Añadir Vibe
 
-Vibe necesita una clave de API solo para CORRAL. La sesión personal no sirve: está en el llavero del sistema, y abrírselo al becario le daría acceso a todo lo que hay en él. La clave se crea en la consola de Mistral; el becario puede leerla y usarla para todo lo que permita, así que conviene ponerle un límite de gasto y crearla, si se puede, en un espacio de trabajo sin conectores. Para guardarla sin que quede en el historial de la terminal:
-
-```bash
-mkdir -p ~/.config/corral
-read -rsp 'Clave de Mistral: ' clave; echo
-(umask 077; printf 'MISTRAL_API_KEY=%s\n' "$clave" > ~/.config/corral/vibe.env); unset clave
-./setup.sh
-```
-
-Después, reiniciar Claude Code. Aparecen `vibe_run`, `vibe_run_async`, `vibe_done` y `vibe_cancel`, iguales que las de OpenCode. El modelo es el que Vibe use por defecto; para fijar otro, `CORRAL_VIBE_MODEL="alias" ./setup.sh` antes de registrarlo.
-
-Diferencias con OpenCode:
-
-- **Solo se ejecuta aislado,** así que no está disponible en macOS. Donde esté su clave, OpenCode tampoco se ejecuta sin aislar.
-- **Sin conectores ni servidores MCP:** por defecto Vibe carga los de la cuenta de Mistral, y un repo podría activarlos con su configuración. CORRAL los apaga, pero no es una barrera: el becario tiene la clave y podría lanzar otro Vibe con ellos encendidos.
-- **No carga solo el `CLAUDE.md` del repo,** únicamente el `AGENTS.md`. El contrato le pide que lo lea.
-- **Tiene que estar en su propio entorno** (`uv tool` o `pipx`), que es la única carpeta de programas personales que se le deja ver.
+Vibe solo funciona en Linux y necesita una clave de API de Mistral propia, en `~/.config/corral/vibe.env`. Cómo guardarla y en qué se diferencia de OpenCode: [Vibe](docs/vibe.md).
 
 ### Esfuerzo de razonamiento
 
@@ -101,38 +92,16 @@ Los cambios se hacen en el repo y se despliegan con `./setup.sh`.
 
 ### Aislamiento del becario
 
+En Linux, cada encargo se ejecuta dentro de `bwrap` y solo ve lo que se le nombra. Lo impone el sistema, no una instrucción. En macOS no hay aislamiento.
+
 ![Qué ve un agente aislado](images/modelosUML/aislamiento.svg)
 
-En Linux, cada encargo se ejecuta dentro de `bwrap` (paquete `bubblewrap`) y lo impone el sistema, no una instrucción:
+Dos consecuencias prácticas:
 
-- lee y escribe en su `workdir`;
-- parte de un sistema vacío y solo ve lo que se le nombra: `/usr` y `/etc`, en solo lectura, y lo que necesita el agente, que es su programa, su configuración, su credencial, los intérpretes de `uv` y, en OpenCode, una copia de su catálogo de modelos;
-- su carpeta personal, `/tmp` y `/run` son propias, temporales y sin lo del usuario;
-- no ve otros procesos, su memoria compartida, otros encargos, las sesiones personales ni las credenciales del otro agente, y no puede ganar privilegios;
-- de las variables de entorno solo recibe las básicas (como `PATH`, `HOME`, idioma, proxy o `JAVA_HOME`) y, en OpenCode, las `OPENCODE_*`.
+- El `workdir` tiene que contener todo lo que el encargo necesite: si es un repo, su raíz.
+- Las herramientas de `/opt` o de la carpeta personal se añaden con `CORRAL_OPENCODE_READ`.
 
-La parte común está en `servers/aislar.sh`; cada wrapper añade solo lo de su agente. Las variables que siguen existen también con `VIBE` en lugar de `OPENCODE`, salvo `CORRAL_OPENCODE_SANDBOX`.
-
-Consecuencias:
-
-- El `workdir` no puede estar en una carpeta oculta de la personal (`~/.config`, `~/.claude`, `~/.local`...) ni contener `~/mcp-servers`: ahí hay credenciales y programas que se ejecutan sin aislar.
-- El `workdir` tiene que contener todo lo necesario. Un worktree o un subdirectorio de un repo no ven el `.git` ni los `AGENTS.md` y `CLAUDE.md` de más arriba.
-- `CORRAL_OPENCODE_READ` añade rutas en solo lectura, separadas por `:`. Hace falta si el proyecto usa herramientas instaladas en `/opt`, o herramientas y cachés de la carpeta personal, como un JDK de SDKMAN, `~/.m2`, `~/.npm` o `~/.cargo`. Sin ellas, se descargan en cada encargo o fallan.
-- **Las claves de proveedor en variables de entorno ya no llegan** (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`...): el encargo falla por falta de autenticación. Guardarla con `opencode auth login`, o dejar pasar la variable con `CORRAL_OPENCODE_ENV`, que admite varios nombres separados por `:`.
-- Estas variables `CORRAL_*` se leen al arrancar el servidor: después de cambiarlas hay que reiniciar Claude Code.
-- `git` por ssh no funciona dentro de un encargo: no ve las claves ni el agente de ssh. Descargar antes lo que haga falta.
-- Si `XDG_CONFIG_HOME` o `XDG_DATA_HOME` apuntan a otro sitio, el encargo falla: OpenCode tiene que estar en las rutas por defecto, `~/.config/opencode` y `~/.local/share/opencode`.
-- Sin `bwrap`, el encargo no se ejecuta. `CORRAL_OPENCODE_SANDBOX=no` desactiva el aislamiento y deja un aviso en el `log`, salvo si existe la clave de Vibe: OpenCode podría leerla y no se ejecuta.
-
-Límites conocidos:
-
-- **Salida a internet:** la red está abierta porque el becario necesita llegar a su proveedor, así que puede enviar fuera lo que lee.
-- **Servicios en `localhost`:** alcanza cualquiera que esté escuchando en la máquina, como una base de datos de desarrollo.
-- **El socket abstracto de X11** (`@/tmp/.X11-unix/X0`) sigue visible, porque va con la red. Lo protege la autorización del servidor X, cuya clave el becario no ve; con `xhost +` quedaría abierto.
-- **Lee lo que `/usr` y `/etc` dejan leer a cualquiera.** El resto del sistema, como `/opt`, `/srv` o `/var`, no lo ve.
-- **Puede leer su propia credencial y su configuración:** están en ficheros que necesita para funcionar. En OpenCode son las de todos sus proveedores.
-- **Recibe la dirección del proxy completa** (`HTTPS_PROXY` y similares), con su usuario y su clave si los lleva: sin ella no podría salir a internet.
-- **En macOS no hay aislamiento:** OpenCode se ejecuta igual, con el aviso en el `log`, si no existe la clave de Vibe; Vibe no se ejecuta.
+El resto de consecuencias, las variables que lo ajustan y los límites conocidos: [Aislamiento](docs/aislamiento.md).
 
 ### Permisos
 
@@ -166,24 +135,6 @@ El problema no es solo técnico. Los modelos LLM tienen costes de razonamiento d
 Las plataformas SaaS de orquestación ofrecen esta capacidad, pero a cambio de pérdida de control, dependencia de proveedor y envío de datos a intermediarios. Este sistema resuelve el mismo problema desde la infraestructura propia.
 
 ## ¿Qué?
-
-### Arquitectura: Control Plane / Data Plane
-
-El sistema opera bajo una separación de responsabilidades clara:
-
-| Control Plane              | Data Plane                                  |
-|---|---|
-| **Claude Code**           | **OpenCode, Vibe**                          |
-| Decide, planifica, delega y ensambla. Es la unidad de razonamiento. | Ejecutan subproblemas acotados, producen artefactos y terminan sin estado persistente. No saben que están siendo orquestados. |
-
-```
-Claude Code (orquestador)
-│
-├── opencode_run / opencode_run_async / opencode_done / opencode_cancel
-│       └── opencode_mcp.py  ->  opencode-wrapper.sh  ->  OpenCode  ->  proveedor elegido
-└── vibe_run / vibe_run_async / vibe_done / vibe_cancel
-        └── vibe_mcp.py  ->  vibe-wrapper.sh  ->  Vibe  ->  Mistral
-```
 
 ### El contrato mínimo
 
@@ -233,7 +184,7 @@ En el workdir solo aparecen los ficheros que el encargo pida crear. Las carpetas
 | Sin retry automático  | Si un agente falla a mitad de tarea, no hay rollback ni reintento.                         |
 | Sin observabilidad    | No hay logs estructurados del ciclo de vida de cada job.                                    |
 | Cancelación en macOS | Un proceso que haya perdido a su padre puede sobrevivir a la cancelación. En Linux también se detiene. |
-| **Aislamiento solo en Linux** | En macOS, los límites son normas para el agente, no un aislamiento del sistema. Ver [Aislamiento del becario](#aislamiento-del-becario) |
+| **Aislamiento solo en Linux** | En macOS, los límites son normas para el agente, no un aislamiento del sistema. Ver [Aislamiento](docs/aislamiento.md) |
 
 ## ¿Para qué?
 
@@ -309,7 +260,7 @@ echo "Crea resultado.txt con 'prueba ok'" > /tmp/prompt.txt
 ~/mcp-servers/opencode-wrapper.sh /tmp/prompt.txt
 ```
 
-Causas habituales: el modelo ya no existe (`opencode models`) o falta autenticación (`opencode auth login`). Con Vibe, lo mismo con `vibe-wrapper.sh`; si el error dice que la clave no es válida, repetir [Añadir Vibe](#añadir-vibe).
+Causas habituales: el modelo ya no existe (`opencode models`) o falta autenticación (`opencode auth login`). Con Vibe, lo mismo con `vibe-wrapper.sh`; si el error dice que la clave no es válida, volver a [guardarla](docs/vibe.md#guardar-la-clave).
 
 ### Cambié el modelo y sigue usando el anterior
 
@@ -317,7 +268,7 @@ El servidor MCP lee el entorno una sola vez, al arrancar. Hay que reiniciar Clau
 
 ### OpenCode no puede leer otro directorio
 
-Es lo previsto: el encargo está aislado y solo ve su workdir. Si necesita un repo, el workdir debe ser la raíz de ese repo. Para herramientas de fuera, `CORRAL_OPENCODE_READ`. Ver [Aislamiento del becario](#aislamiento-del-becario).
+Es lo previsto: el encargo está aislado y solo ve su workdir. Si necesita un repo, el workdir debe ser la raíz de ese repo. Para herramientas de fuera, `CORRAL_OPENCODE_READ`. Ver [Aislamiento](docs/aislamiento.md).
 
 ### `error: job no encontrado`
 
