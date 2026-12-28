@@ -38,7 +38,7 @@ Todo lo de este apartado se hace en la original: base, pausa y contrato.
 
 ## 2. Encargar
 
-**Una copia del proyecto por gallina,** hecha después de preparar la base y el contrato (`cp -a proyecto gallina-codigo`). Desde ese momento, la original no se toca hasta el cierre, salvo para corregir el contrato. Un worktree también sirve, pero solo si la base ya está en un commit: si no, saldría sin ella. Las herramientas de lectura de la gallina no salen de su directorio de trabajo, y si lo intentan el encargo termina; así que todo va dentro: encargo, documentos y entorno con las dependencias instaladas. Un entorno de Python copiado conserva las rutas del original: usa `.venv/bin/python -m pytest`, no `.venv/bin/pytest`.
+**Una copia del proyecto por gallina,** hecha después de preparar la base y el contrato (`cp -a proyecto gallina-codigo`). Desde ese momento, la original no se toca hasta el cierre, salvo para corregir el contrato. Un worktree no sirve: su `.git` está fuera de la carpeta y la gallina no lo ve. La gallina solo ve su directorio de trabajo, así que todo va dentro: encargo, documentos y entorno con las dependencias instaladas. Un entorno de Python copiado conserva las rutas del original: usa `.venv/bin/python -m pytest`, no `.venv/bin/pytest`.
 
 Los ficheros comunes, como el que monta la aplicación, los toca una sola gallina, y su encargo lo dice.
 
@@ -48,7 +48,7 @@ El encargo se guarda como `ENCARGO.md` en la raíz de su copia:
 [Qué hay que hacer, en una frase. Qué hace otra persona a la vez y no debe tocar.]
 
 Tu carpeta de trabajo es [ruta absoluta de la copia]. Todas las rutas parten de ella.
-No leas ni busques nada fuera: el permiso se deniega y el encargo termina sin acabar.
+No leas ni busques nada fuera: no lo verás, y el intento puede terminar el encargo sin acabar.
 
 LEE, en este orden:
 1. [El contrato]. Ya resuelve las contradicciones de los demás documentos: si discrepan, prevalece este.
@@ -91,7 +91,7 @@ La gallina recibe el contrato del becario (`servers/opencode-config/AGENTS.md`),
 
 ## 4. Revisar e integrar
 
-La terminal de la gallina sí alcanza otras carpetas: el límite ahí es una instrucción, no un bloqueo. Busca en el `log` de su encargo si leyó la copia de la otra gallina. Si lo hizo, sus pruebas ya no son independientes.
+En Linux, el sistema impide que una gallina vea la copia de otra. Si el `log` del encargo dice "sin aislar", como en macOS, busca en él si la leyó: en ese caso, sus pruebas ya no son independientes.
 
 1. **Compara su copia con la original:** solo deben cambiar los ficheros del encargo. Aparte quedan `ENCARGO.md`, las correcciones y lo que genera ejecutar las pruebas:
 
@@ -101,7 +101,7 @@ La terminal de la gallina sí alcanza otras carpetas: el límite ahí es una ins
 
 2. **Lee el código** contra las reglas del contrato. Lo que la gallina dice haber comprobado es una pista, no una prueba.
 3. **Integra en otra copia** de la original, con los ficheros de cada gallina, y ejecuta tú todas las pruebas.
-4. **Comprueba que las pruebas detectan errores:** introduce al menos uno por regla, uno cada vez, y mira que alguna prueba falle. Hazlo por separado con las de aceptación y las de unidad: juntas, unas tapan los huecos de las otras.
+4. **Comprueba que las pruebas detectan errores:** introduce al menos uno por regla, uno cada vez, y mira que falle la prueba de esa regla. Comprueba con `diff` que has cambiado solo lo que querías. Hazlo por separado con las de aceptación y las de unidad: juntas, unas tapan los huecos de las otras.
 5. **Prueba de verdad lo que las pruebas simulan,** por ejemplo dos peticiones a la vez. Después quita la protección del código y repite: si tu comprobación no falla, no demuestra nada.
 
 ## 5. Devolver
