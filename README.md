@@ -12,8 +12,8 @@
 ## Visión rápida
 
 CORRAL convierte otros agentes de terminal en herramientas MCP que Claude Code
-puede usar como `bash` o `Read`. El agente soportado hoy es **OpenCode**, que da
-acceso a modelos de muchos proveedores:
+puede usar como `bash` o `Read`. Hoy admite dos, juntos o por separado: **OpenCode**,
+que da acceso a modelos de muchos proveedores, y **Mistral Vibe**, solo en Linux:
 
 - Claude Code actúa como **orquestador** (planifica, decide, ensambla).
 - Los agentes subordinados se limitan a **ejecutar subtareas** y escribir ficheros.
@@ -30,7 +30,8 @@ Casos de uso típicos:
 ### Requisitos
 
 - Claude Code
-- OpenCode (`npm install -g opencode-ai`)
+- OpenCode (`npm install -g opencode-ai`), Vibe (`uv tool install mistral-vibe`) o los dos
+- En Linux, `bubblewrap`
 - Python 3.10 o posterior con `venv` (en Debian y Ubuntu: `sudo apt install python3-venv`)
 
 ### Instalar o actualizar
@@ -41,7 +42,7 @@ cd pyCorral
 ./setup.sh
 ```
 
-`setup.sh` copia los servidores en `~/mcp-servers`, crea ahí un entorno Python propio con las dependencias de `requirements.txt`, registra el servidor en Claude Code y comprueba que el modelo configurado sigue disponible. Se puede repetir: para actualizar, `git pull` y volver a ejecutarlo. Si un fichero desplegado difería, guarda una copia. Después hay que reiniciar Claude Code.
+`setup.sh` copia los servidores en `~/mcp-servers`, crea ahí un entorno Python propio con las dependencias de `requirements.txt`, registra en Claude Code los agentes que encuentre y comprueba que el modelo de OpenCode sigue disponible. Se puede repetir: para actualizar, `git pull` y volver a ejecutarlo. Si un fichero desplegado difería, guarda una copia. Después hay que reiniciar Claude Code.
 
 ### Elegir modelo
 
@@ -56,15 +57,35 @@ CORRAL_OPENCODE_MODEL="proveedor/modelo" ./setup.sh
 
 Los proveedores retiran modelos sin aviso. Si los encargos empiezan a fallar, repetir `./setup.sh`: avisa si el modelo ya no figura.
 
+### Añadir Vibe
+
+Vibe necesita una clave de API solo para CORRAL. La sesión personal no sirve: está en el llavero del sistema, y abrírselo al becario le daría acceso a todo lo que hay en él. La clave se crea en la consola de Mistral; el becario puede leerla y usarla para todo lo que permita, así que conviene ponerle un límite de gasto y crearla, si se puede, en un espacio de trabajo sin conectores. Para guardarla sin que quede en el historial de la terminal:
+
+```bash
+mkdir -p ~/.config/corral
+read -rsp 'Clave de Mistral: ' clave; echo
+(umask 077; printf 'MISTRAL_API_KEY=%s\n' "$clave" > ~/.config/corral/vibe.env); unset clave
+./setup.sh
+```
+
+Después, reiniciar Claude Code. Aparecen `vibe_run`, `vibe_run_async`, `vibe_done` y `vibe_cancel`, iguales que las de OpenCode. El modelo es el que Vibe use por defecto; para fijar otro, `CORRAL_VIBE_MODEL="alias" ./setup.sh` antes de registrarlo.
+
+Diferencias con OpenCode:
+
+- **Solo se ejecuta aislado,** así que no está disponible en macOS. Donde esté su clave, OpenCode tampoco se ejecuta sin aislar.
+- **Sin conectores ni servidores MCP:** por defecto Vibe carga los de la cuenta de Mistral, y un repo podría activarlos con su configuración. CORRAL los apaga, pero no es una barrera: el becario tiene la clave y podría lanzar otro Vibe con ellos encendidos.
+- **No carga solo el `CLAUDE.md` del repo,** únicamente el `AGENTS.md`. El contrato le pide que lo lea.
+- **Tiene que estar en su propio entorno** (`uv tool` o `pipx`), que es la única carpeta de programas personales que se le deja ver.
+
 ### Esfuerzo de razonamiento
 
-`opencode_run` y `opencode_run_async` aceptan `variant`, el esfuerzo de razonamiento del modelo. Por defecto es `low`, que se puede cambiar con la variable `CORRAL_OPENCODE_VARIANT`. Subirlo (`high`, `max`) tiene sentido en diseño o revisiones difíciles, a cambio de esperas de varios minutos. Los niveles dependen del modelo: `opencode models <proveedor> --verbose` los muestra en `variants`.
+Los encargos aceptan `variant`, el esfuerzo de razonamiento del modelo. En OpenCode es `low` por defecto, que se puede cambiar con la variable `CORRAL_OPENCODE_VARIANT`; en Vibe, el que traiga el modelo, o el de `CORRAL_VIBE_VARIANT`. Subirlo (`high`, `max`) tiene sentido en diseño o revisiones difíciles, a cambio de esperas de varios minutos. Los niveles dependen del modelo: en OpenCode, `opencode models <proveedor> --verbose` los muestra en `variants`.
 
 ### Contrato del becario
 
-OpenCode trabaja con las normas de `servers/opencode-config/AGENTS.md` más las del `AGENTS.md` y el `CLAUDE.md` del repo donde se ejecute. No carga `~/.claude/CLAUDE.md`: muchas de esas normas suponen que hay una persona delante. Lo específico de un encargo va en su prompt.
+OpenCode y Vibe trabajan con las normas de `servers/opencode-config/AGENTS.md` más las del `AGENTS.md` y el `CLAUDE.md` del repo donde se ejecute. No cargan `~/.claude/CLAUDE.md`: muchas de esas normas suponen que hay una persona delante. Lo específico de un encargo va en su prompt.
 
-`opencode.json`, en la misma carpeta, carga el `CLAUDE.md` del repo y deniega `git commit` y `git push`. Es una red contra descuidos, no una barrera de seguridad: hay formas de escribir el comando que no reconoce.
+`opencode.json`, en la misma carpeta, carga el `CLAUDE.md` del repo y deniega `git commit` y `git push`. En Vibe los rechazan los hooks de `servers/git-hooks`, que sustituyen a los del repo durante el encargo. Es una red contra descuidos, no una barrera de seguridad: las dos se pueden esquivar.
 
 Los cambios se hacen en el repo y se despliegan con `./setup.sh`.
 
@@ -72,30 +93,34 @@ Los cambios se hacen en el repo y se despliegan con `./setup.sh`.
 
 En Linux, cada encargo se ejecuta dentro de `bwrap` (paquete `bubblewrap`) y lo impone el sistema, no una instrucción:
 
-- lee y escribe en su `workdir`; el resto del sistema está en solo lectura;
-- las carpetas personales, `/tmp` y `/run` aparecen vacías, salvo lo que necesita OpenCode: su programa, su configuración, su credencial, una copia de su catálogo de modelos y los intérpretes de `uv`;
-- no ve otros procesos, otros encargos ni las sesiones de OpenCode, y no puede ganar privilegios;
-- de las variables de entorno solo recibe las básicas (`PATH`, `HOME`, idioma, proxy, `JAVA_HOME`) y las `OPENCODE_*` y `CORRAL_*`.
+- lee y escribe en su `workdir`;
+- parte de un sistema vacío y solo ve lo que se le nombra: `/usr` y `/etc`, en solo lectura, y lo que necesita el agente, que es su programa, su configuración, su credencial, los intérpretes de `uv` y, en OpenCode, una copia de su catálogo de modelos;
+- su carpeta personal, `/tmp` y `/run` son propias, temporales y sin lo del usuario;
+- no ve otros procesos, su memoria compartida, otros encargos, las sesiones personales ni las credenciales del otro agente, y no puede ganar privilegios;
+- de las variables de entorno solo recibe las básicas (`PATH`, `HOME`, idioma, proxy, `JAVA_HOME`) y, en OpenCode, las `OPENCODE_*`.
+
+La parte común está en `servers/aislar.sh`; cada wrapper añade solo lo de su agente. Las variables que siguen existen también con `VIBE` en lugar de `OPENCODE`, salvo `CORRAL_OPENCODE_SANDBOX`.
 
 Consecuencias:
 
+- El `workdir` no puede estar en una carpeta oculta de la personal (`~/.config`, `~/.claude`, `~/.local`...) ni contener `~/mcp-servers`: ahí hay credenciales y programas que se ejecutan sin aislar.
 - El `workdir` tiene que contener todo lo necesario. Un worktree o un subdirectorio de un repo no ven el `.git` ni los `AGENTS.md` y `CLAUDE.md` de más arriba.
-- `CORRAL_OPENCODE_READ` añade rutas en solo lectura, separadas por `:`. Hace falta si el proyecto usa herramientas o cachés de la carpeta personal, como un JDK de SDKMAN, `~/.m2`, `~/.npm` o `~/.cargo`. Sin ellas, se descargan en cada encargo o fallan.
+- `CORRAL_OPENCODE_READ` añade rutas en solo lectura, separadas por `:`. Hace falta si el proyecto usa herramientas instaladas en `/opt`, o herramientas y cachés de la carpeta personal, como un JDK de SDKMAN, `~/.m2`, `~/.npm` o `~/.cargo`. Sin ellas, se descargan en cada encargo o fallan.
 - **Las claves de proveedor en variables de entorno ya no llegan** (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`...): el encargo falla por falta de autenticación. Guardarla con `opencode auth login`, o dejar pasar la variable con `CORRAL_OPENCODE_ENV`, que admite varios nombres separados por `:`.
 - Estas variables `CORRAL_*` se leen al arrancar el servidor: después de cambiarlas hay que reiniciar Claude Code.
 - `git` por ssh no funciona dentro de un encargo: no ve las claves ni el agente de ssh. Descargar antes lo que haga falta.
 - Si `XDG_CONFIG_HOME` o `XDG_DATA_HOME` apuntan a otro sitio, el encargo falla: OpenCode tiene que estar en las rutas por defecto, `~/.config/opencode` y `~/.local/share/opencode`.
-- Sin `bwrap`, el encargo no se ejecuta. `CORRAL_OPENCODE_SANDBOX=no` lo desactiva y deja un aviso en el `log`.
+- Sin `bwrap`, el encargo no se ejecuta. `CORRAL_OPENCODE_SANDBOX=no` desactiva el aislamiento y deja un aviso en el `log`, salvo si existe la clave de Vibe: OpenCode podría leerla y no se ejecuta.
 
 Límites conocidos:
 
 - **Salida a internet:** la red está abierta porque el becario necesita llegar a su proveedor, así que puede enviar fuera lo que lee.
 - **Servicios en `localhost`:** alcanza cualquiera que esté escuchando en la máquina, como una base de datos de desarrollo.
 - **El socket abstracto de X11** (`@/tmp/.X11-unix/X0`) sigue visible, porque va con la red. Lo protege la autorización del servidor X, cuya clave el becario no ve; con `xhost +` quedaría abierto.
-- **Lee lo que el sistema deja leer a cualquiera** fuera de esas carpetas, como `/opt`, `/srv` o `/var`.
-- **Puede leer las credenciales guardadas en OpenCode,** las de todos sus proveedores, y su configuración: están en ficheros que necesita para funcionar.
+- **Lee lo que `/usr` y `/etc` dejan leer a cualquiera.** El resto del sistema, como `/opt`, `/srv` o `/var`, no lo ve.
+- **Puede leer su propia credencial y su configuración:** están en ficheros que necesita para funcionar. En OpenCode son las de todos sus proveedores.
 - **Recibe la dirección del proxy completa** (`HTTPS_PROXY` y similares), con su usuario y su clave si los lleva: sin ella no podría salir a internet.
-- **En macOS no hay aislamiento:** se ejecuta igual, con el aviso en el `log`.
+- **En macOS no hay aislamiento:** OpenCode se ejecuta igual, con el aviso en el `log`, si no existe la clave de Vibe; Vibe no se ejecuta.
 
 ### Permisos
 
@@ -104,7 +129,7 @@ Para que Claude Code delegue sin pedir confirmación, en `~/.claude/settings.jso
 ```json
 {
   "permissions": {
-    "allow": ["mcp__opencode__*"]
+    "allow": ["mcp__opencode__*", "mcp__vibe__*"]
   }
 }
 ```
@@ -136,14 +161,16 @@ El sistema opera bajo una separación de responsabilidades clara:
 
 | Control Plane              | Data Plane                                  |
 |---|---|
-| **Claude Code**           | **OpenCode**                                |
+| **Claude Code**           | **OpenCode, Vibe**                          |
 | Decide, planifica, delega y ensambla. Es la unidad de razonamiento. | Ejecutan subproblemas acotados, producen artefactos y terminan sin estado persistente. No saben que están siendo orquestados. |
 
 ```
 Claude Code (orquestador)
 │
-└── opencode_run / opencode_run_async / opencode_done / opencode_cancel
-        └── opencode_mcp.py  ->  opencode-wrapper.sh  ->  OpenCode  ->  proveedor elegido
+├── opencode_run / opencode_run_async / opencode_done / opencode_cancel
+│       └── opencode_mcp.py  ->  opencode-wrapper.sh  ->  OpenCode  ->  proveedor elegido
+└── vibe_run / vibe_run_async / vibe_done / vibe_cancel
+        └── vibe_mcp.py  ->  vibe-wrapper.sh  ->  Vibe  ->  Mistral
 ```
 
 ### El contrato mínimo
@@ -162,6 +189,8 @@ La diferencia entre CORRAL y un coordinador de procesos estático (Make, Snakema
 Esto elimina la dependencia de flujos de texto volátiles y permite verificación determinista sobre el artefacto final.
 
 ### Modos de invocación
+
+Con Vibe son los mismos, con el prefijo `vibe_`. Cada agente solo consulta y cancela sus propios encargos.
 
 | Herramienta | Modo | Comportamiento |
 |---|---|---|
@@ -246,7 +275,7 @@ python3 -m venv .venv
 .venv/bin/pytest
 ```
 
-Prueban el servidor y el wrapper reales con un `opencode` falso, sin red ni modelo, en menos de medio minuto. Un fallo conocido se marca `xfail` con su issue: al corregirlo, la suite avisa para que se quite la marca. Necesitan Linux, porque comprueban los procesos en `/proc`.
+Prueban el servidor y el wrapper reales con un `opencode` y un `vibe` falsos, sin red ni modelo, en torno a medio minuto. Las de aislamiento se ejecutan una vez por agente. Un fallo conocido se marca `xfail` con su issue: al corregirlo, la suite avisa para que se quite la marca. Necesitan Linux, porque comprueban los procesos en `/proc`.
 
 ## Diagnóstico de problemas frecuentes
 
@@ -268,7 +297,7 @@ echo "Crea resultado.txt con 'prueba ok'" > /tmp/prompt.txt
 ~/mcp-servers/opencode-wrapper.sh /tmp/prompt.txt
 ```
 
-Causas habituales: el modelo ya no existe (`opencode models`) o falta autenticación (`opencode auth login`).
+Causas habituales: el modelo ya no existe (`opencode models`) o falta autenticación (`opencode auth login`). Con Vibe, lo mismo con `vibe-wrapper.sh`; si el error dice que la clave no es válida, repetir [Añadir Vibe](#añadir-vibe).
 
 ### Cambié el modelo y sigue usando el anterior
 
@@ -298,8 +327,9 @@ Cualquier ejecutable con modo no interactivo puede convertirse en herramienta de
 
 - **Paso 1**: verificar modo no-interactivo (`--batch`, `-y`, argumentos directos — sin prompts de teclado)
 - **Paso 2**: verificar que el proceso escribe resultados en el directorio de trabajo actual
-- **Paso 3**: usar `opencode_mcp.py` como plantilla: heredar de `BaseAgentMCP` y adaptar el comando
-- **Paso 4**: registrar con `claude mcp add` y añadir el permiso en `settings.json`
+- **Paso 3**: usar `vibe_mcp.py` y `vibe-wrapper.sh` como plantilla: el primero hereda de `BaseAgentMCP`, el segundo declara qué necesita ver el agente
+- **Paso 4**: añadirlo a las pruebas de aislamiento, incluida la de no ver las credenciales de los demás
+- **Paso 5**: registrar con `claude mcp add` y añadir el permiso en `settings.json`
 
 ### Modelos locales
 
@@ -311,7 +341,7 @@ Hasta diciembre de 2026 hubo servidores para Gemini, Kiro y Ollama (`ollama`, `q
 
 CORRAL funciona de forma autónoma, pero combinado con [myClaudeContext](https://github.com/mmasias/myClaudeContext-template) la ecuación se completa: myClaudeContext aporta memoria persistente y contexto sincronizado entre máquinas; CORRAL aporta la invocación en tiempo real de agentes subordinados.
 
-Las normas que recibe OpenCode se describen en [Contrato del becario](#contrato-del-becario). El `workdir` que CORRAL le pasa determina qué normas de proyecto recibe: solo las que están dentro de él.
+Las normas que recibe el becario se describen en [Contrato del becario](#contrato-del-becario). El `workdir` que CORRAL le pasa determina qué normas de proyecto recibe: solo las que están dentro de él.
 
 ## About
 

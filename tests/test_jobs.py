@@ -182,7 +182,7 @@ def test_tiempo_maximo_sincrono(corral, monkeypatch):
 
 
 def test_si_el_agente_no_se_puede_ejecutar_queda_constancia(corral, monkeypatch):
-    monkeypatch.setattr(corral.server, "_command", lambda prompt_file, **kwargs: ["/no/existe"])
+    monkeypatch.setattr(corral.server, "_command", lambda prompt_file, variant: ["/no/existe"])
     answer = corral.wait(corral.start("echo hola"))
     assert answer.startswith("error: el encargo se interrumpió")
     assert "/no/existe" in answer

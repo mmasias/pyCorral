@@ -1,10 +1,11 @@
-"""Prueba el servidor y el wrapper reales con un `opencode` falso: sin red ni modelo.
+"""Prueba los servidores y los wrappers reales con un `opencode` y un `vibe` falsos: sin red ni modelo.
 
-El `opencode` falso ejecuta el prompt como órdenes de bash, de modo que cada test
+El agente falso ejecuta el prompt como órdenes de bash, de modo que cada test
 decide qué imprime el agente, cuánto tarda y con qué código sale.
 """
 import asyncio
 import base64
+import importlib
 import json
 import os
 import shutil
@@ -15,30 +16,38 @@ from types import SimpleNamespace
 
 import pytest
 
-FAKE_OPENCODE = """#!/usr/bin/env bash
+FAKE_AGENT = """#!/usr/bin/env bash
 echo "@args $(printf '%s\\n' "$@" | base64 -w0)" >&2
 echo "@env $(env | base64 -w0)" >&2
-eval "${@: -1}"
+last="${@: -1}"
+eval "${last#--prompt=}"
 """
+SERVERS = {"opencode": "OpenCodeMCP", "vibe": "VibeMCP"}
+# Dónde guarda cada agente su credencial, y un texto que la reconoce
+CREDENTIALS = {
+    "opencode": (".local/share/opencode/auth.json", "testigo-de-opencode"),
+    "vibe": (".config/corral/vibe.env", "testigo-de-vibe"),
+}
 
 
 class Corral:
     """Una sesión de Claude Code. `session()` abre otra; `restart()` cambia a una nueva."""
 
-    def __init__(self, module, tmp_path):
-        self.module = module
+    def __init__(self, agent, tmp_path):
+        self.agent = agent
         self.tmp_path = tmp_path
         self.workdir = tmp_path / "workdir"
-        self.server = module.OpenCodeMCP()
+        self.restart()
 
-    def session(self):
-        return Corral(self.module, self.tmp_path)
+    def session(self, agent=None):
+        return Corral(agent or self.agent, self.tmp_path)
 
     def restart(self):
-        self.server = self.module.OpenCodeMCP()
+        self.module = importlib.import_module(f"{self.agent}_mcp")
+        self.server = getattr(self.module, SERVERS[self.agent])()
 
     def call(self, tool, **arguments):
-        params = SimpleNamespace(name=f"opencode_{tool}", arguments=arguments)
+        params = SimpleNamespace(name=f"{self.agent}_{tool}", arguments=arguments)
         result = asyncio.run(self.server._call_tool(None, params))
         return result.content[0].text
 
@@ -123,34 +132,52 @@ def host_pid(tmp_path, inner):
     raise AssertionError(f"no se encuentra el proceso {inner} del encargo")
 
 
-@pytest.fixture
-def corral(tmp_path, monkeypatch):
-    home = tmp_path / "home"
-    bin_dir = tmp_path / "node" / "bin"
-    (home / ".config/opencode").mkdir(parents=True)
-    bin_dir.mkdir(parents=True)
-    fake = bin_dir / "opencode"
-    fake.write_text(FAKE_OPENCODE)
-    fake.chmod(0o755)
+def credential(home, agent):
+    """Guarda la credencial del agente donde la espera su wrapper."""
+    path, mark = CREDENTIALS[agent]
+    (home / path).parent.mkdir(parents=True, exist_ok=True)
+    (home / path).write_text(f"MISTRAL_API_KEY={mark}\n")
+    return home / path
 
-    for name in ("CORRAL_OPENCODE_MODEL", "CORRAL_OPENCODE_VARIANT", "CORRAL_MAX_MINUTES",
-                 "CORRAL_OPENCODE_SANDBOX", "CORRAL_OPENCODE_READ"):
-        monkeypatch.delenv(name, raising=False)
+
+@pytest.fixture
+def agent():
+    """La gallina que se prueba. test_aislamiento.py la sustituye para probarlas todas."""
+    return "opencode"
+
+
+@pytest.fixture
+def corral(tmp_path, monkeypatch, agent):
+    home = tmp_path / "home"
+    (home / ".config/opencode").mkdir(parents=True)
+    # Cada una en su entorno, como en una instalación real
+    bins = {"opencode": tmp_path / "node/bin", "vibe": tmp_path / "vibe-venv/bin"}
+    for name, bin_dir in bins.items():
+        bin_dir.mkdir(parents=True)
+        (bin_dir / name).write_text(FAKE_AGENT)
+        (bin_dir / name).chmod(0o755)
+    (tmp_path / "vibe-venv/pyvenv.cfg").touch()
+    if agent == "vibe":
+        credential(home, "vibe")
+
+    for name in [n for n in os.environ if n.startswith(("CORRAL_", "VIBE_", "OPENCODE_"))]:
+        monkeypatch.delenv(name)
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("NVM_DIR", str(tmp_path / "sin-nvm"))  # nvm antepondría el opencode real
-    monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
+    monkeypatch.setenv("PATH", f"{bins['opencode']}:{bins['vibe']}:{os.environ['PATH']}")
+    # Marca de los procesos del test. Los wrappers no la dejarían pasar sin permiso
     monkeypatch.setenv("CORRAL_TEST", str(tmp_path))
-    assert shutil.which("opencode") == str(fake)
+    for name in bins:
+        monkeypatch.setenv(f"CORRAL_{name.upper()}_ENV", "CORRAL_TEST")
+        assert shutil.which(name) == str(bins[name] / name)
 
     # Se importan de nuevo para que lean este entorno
-    for name in ("base", "job_runner", "opencode_mcp"):
+    for name in ("base", "job_runner", "opencode_mcp", "vibe_mcp"):
         sys.modules.pop(name, None)
     import base
-    import opencode_mcp
 
     assert base.JOBS_DIR.startswith(str(home))
-    c = Corral(opencode_mcp, tmp_path)
-    yield c
+    yield Corral(agent, tmp_path)
 
     # Ningún proceso del test debe sobrevivirle: todos llevan su tmp_path en el entorno
     for pid in filter(str.isdigit, os.listdir("/proc")):

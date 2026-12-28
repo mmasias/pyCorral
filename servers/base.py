@@ -17,7 +17,8 @@ from mcp.types import CallToolResult, ListToolsResult, TextContent, Tool
 from job_runner import GRACE_SECONDS, write_atomic
 
 JOBS_DIR = os.path.expanduser("~/.local/share/corral/jobs")
-RUNNER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "job_runner.py")
+SERVERS_DIR = os.path.dirname(os.path.realpath(__file__))
+RUNNER = os.path.join(SERVERS_DIR, "job_runner.py")
 MAX_MINUTES = float(os.environ.get("CORRAL_MAX_MINUTES") or 15)
 SYNC_MAX_MINUTES = 5
 RETENTION_DAYS = 7
@@ -34,6 +35,10 @@ def resolve_workdir(path: str) -> str:
     # El propio home y cualquier directorio que lo contenga (/, /home)
     if os.path.commonpath([resolved, home]) == resolved:
         raise ValueError(f"workdir demasiado amplio: {resolved}. Usar un subdirectorio")
+    # Ahí hay credenciales, encargos ajenos y programas que después se ejecutan sin aislar
+    hidden = os.path.relpath(resolved, home).startswith(".") and resolved.startswith(home + os.sep)
+    if hidden or os.path.commonpath([resolved, SERVERS_DIR]) in (resolved, SERVERS_DIR):
+        raise ValueError(f"workdir no permitido: {resolved}. No puede estar en una carpeta oculta del usuario ni contener los servidores de CORRAL")
     return resolved
 
 
@@ -69,25 +74,23 @@ class BaseAgentMCP(ABC):
 
     # --- Lo que define cada agente ---
 
+    default_variant = ""  # esfuerzo de razonamiento si el encargo no lo indica
+    variant_help = "Esfuerzo de razonamiento del modelo."
+    exit_reasons: dict = {}  # código de salida -> causa, para los que no sean 0
+
     @abstractmethod
-    def _command(self, prompt_file: str, **kwargs) -> list:
+    def _command(self, prompt_file: str, variant: str) -> list:
         """Orden que ejecuta el encargo. Escribe su respuesta en la salida estándar."""
 
     def _env(self) -> dict:
         return dict(os.environ)
-
-    def _extra_schema_props(self) -> dict:
-        return {}
-
-    def _extra_args(self, arguments: dict) -> dict:
-        return {}
 
     # --- Encargos ---
 
     def _job_dir(self, job_id: str) -> str:
         return os.path.join(JOBS_DIR, job_id)
 
-    def _start(self, prompt: str, workdir: str, minutes: float, **kwargs) -> str:
+    def _start(self, prompt: str, workdir: str, minutes: float, variant: str) -> str:
         job_id = uuid.uuid4().hex[:8]
         job_dir = self._job_dir(job_id)
         os.mkdir(job_dir, mode=0o700)
@@ -99,7 +102,7 @@ class BaseAgentMCP(ABC):
         try:
             with open(os.path.join(job_dir, "output.md"), "w") as out, open(os.path.join(job_dir, "log"), "w") as log:
                 runner = subprocess.Popen(
-                    [sys.executable, RUNNER, job_dir, str(minutes * 60), *self._command(prompt_file, **kwargs)],
+                    [sys.executable, RUNNER, job_dir, str(minutes * 60), *self._command(prompt_file, variant)],
                     env=self._env(),
                     cwd=workdir,
                     stdin=subprocess.DEVNULL,
@@ -113,6 +116,13 @@ class BaseAgentMCP(ABC):
         state = {"agente": self.agent_name, "workdir": workdir, "pid": runner.pid, "inicio": time.time(), "minutos": minutes}
         write_atomic(os.path.join(job_dir, "estado.json"), json.dumps(state, indent=2))
         return job_id
+
+    def _agent(self, job_id: str) -> str:
+        """Agente que lleva el encargo, o "" si no consta."""
+        try:
+            return json.loads(_read(os.path.join(self._job_dir(job_id), "estado.json")))["agente"]
+        except (ValueError, KeyError):
+            return ""
 
     def _runner_pid(self, job_id: str) -> "int | None":
         """PID de job_runner.py si sigue vivo. Un PID reutilizado por otro proceso no cuenta."""
@@ -146,6 +156,8 @@ class BaseAgentMCP(ABC):
             "tiempo": "superado el tiempo máximo, encargo detenido",
             "interrumpido": "el encargo se interrumpió sin llegar a terminar",
         }.get(result, f"rc={result}")
+        if result in self.exit_reasons:
+            reason += f", {self.exit_reasons[result]}"
         log = _read(os.path.join(job_dir, "log"))[-2000:]
         return f"error: {reason}. Salida parcial: {output}\n{log}".rstrip()
 
@@ -189,7 +201,7 @@ class BaseAgentMCP(ABC):
             "properties": {
                 "prompt": {"type": "string"},
                 "workdir": {"type": "string", "description": f"Directorio de trabajo (default: {wd})"},
-                **self._extra_schema_props(),
+                "variant": {"type": "string", "description": self.variant_help},
             },
             "required": ["prompt"],
         }
@@ -233,15 +245,17 @@ class BaseAgentMCP(ABC):
             os.makedirs(workdir, exist_ok=True)
             sync = params.name == f"{n}_run"
             minutes = min(SYNC_MAX_MINUTES, MAX_MINUTES) if sync else MAX_MINUTES
-            job_id = self._start(arguments["prompt"], workdir, minutes, **self._extra_args(arguments))
+            job_id = self._start(arguments["prompt"], workdir, minutes, arguments.get("variant") or self.default_variant)
             if not sync:
                 return reply(job_id)
             return reply(await self._wait(job_id, minutes * 60 + GRACE_SECONDS + 5))
 
-        if params.name == f"{n}_done":
-            return reply(self._poll(arguments["job_id"]))
-        if params.name == f"{n}_cancel":
-            return reply(await self._cancel(arguments["job_id"]))
+        if params.name in (f"{n}_done", f"{n}_cancel"):
+            job_id = arguments["job_id"]
+            owner = self._agent(job_id) if JOB_ID.fullmatch(job_id) else ""
+            if owner and owner != n:
+                return reply(f"error: el job {job_id} es de {owner}: usar {params.name.replace(n, owner, 1)}")
+            return reply(self._poll(job_id) if params.name == f"{n}_done" else await self._cancel(job_id))
         raise ValueError(f"Herramienta desconocida: {params.name}")
 
     async def main(self):
