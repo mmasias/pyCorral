@@ -1,0 +1,47 @@
+@startuml aislamiento
+!include estilo.iuml
+
+title Qué ve una gallina en Linux: solo lo que se nombra
+
+rectangle caja #E8F5E9 [
+<b>Dentro del encargo</b>
+----
+<b>Lee y escribe</b>
+workdir
+carpeta personal, /tmp, /var/tmp y /run propias y temporales
+----
+<b>Solo lee</b>
+/usr y /etc
+su programa y su contrato
+su configuración y su credencial
+las rutas de CORRAL_<agente>_READ
+----
+<b>Recibe</b>
+las variables de entorno de una lista
+]
+
+rectangle fuera #FFEBEE [
+<b>Fuera: no lo ve</b>
+----
+la credencial de la otra gallina
+el llavero y las sesiones personales
+----
+el resto de tu carpeta personal
+otros encargos y proyectos
+----
+/opt, /srv, /var y cualquier carpeta nueva de la raíz
+----
+procesos y memoria compartida de otros
+]
+
+rectangle limites #FFFDE7 [
+<b>Límites conocidos: sí puede</b>
+----
+enviar por la red lo que lee
+usar los servicios de localhost
+leer su propia credencial
+]
+
+caja -[#C62828]right-x fuera
+caja -[#F9A825]down-> limites
+@enduml
