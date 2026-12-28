@@ -4,6 +4,7 @@ El `opencode` falso ejecuta el prompt como órdenes de bash, de modo que cada te
 decide qué imprime el agente, cuánto tarda y con qué código sale.
 """
 import asyncio
+import base64
 import json
 import os
 import shutil
@@ -15,8 +16,8 @@ from types import SimpleNamespace
 import pytest
 
 FAKE_OPENCODE = """#!/usr/bin/env bash
-printf '%s\\n' "$@" > "$FAKE_ARGS"
-env > "$FAKE_ENV"
+echo "@args $(printf '%s\\n' "$@" | base64 -w0)" >&2
+echo "@env $(env | base64 -w0)" >&2
 eval "${@: -1}"
 """
 
@@ -71,10 +72,17 @@ class Corral:
         return self.tmp_path / "home"
 
     def fake_args(self):
-        return (self.tmp_path / "args").read_text().splitlines()
+        return self._received("@args").splitlines()
 
     def fake_env(self):
-        return dict(l.split("=", 1) for l in (self.tmp_path / "env").read_text().splitlines() if "=" in l)
+        return dict(l.split("=", 1) for l in self._received("@env").splitlines() if "=" in l)
+
+    def _received(self, mark):
+        """Lo que recibió el último agente lanzado. Sale por su log: está aislado y no puede
+        escribir fuera del workdir."""
+        logs = sorted(self.job_dir("").glob("*/log"), key=lambda p: p.stat().st_mtime_ns)
+        line = next(l for l in logs[-1].read_text().splitlines() if l.startswith(mark))
+        return base64.b64decode(line.split()[1]).decode()
 
 
 def answer_text(answer):
@@ -100,23 +108,38 @@ def alive(pid):
         return False
 
 
+def host_pid(tmp_path, inner):
+    """PID real de un proceso del encargo. Aislado, el agente ve otra numeración."""
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            with open(f"/proc/{pid}/environ", "rb") as f:
+                ours = f"CORRAL_TEST={tmp_path}\0".encode() in f.read()
+            with open(f"/proc/{pid}/status") as f:
+                numbers = next(l for l in f if l.startswith("NSpid")).split()[1:]
+        except (PermissionError, FileNotFoundError, ProcessLookupError):
+            continue
+        if ours and len(numbers) > 1 and int(numbers[-1]) == inner:
+            return int(pid)
+    raise AssertionError(f"no se encuentra el proceso {inner} del encargo")
+
+
 @pytest.fixture
 def corral(tmp_path, monkeypatch):
     home = tmp_path / "home"
-    bin_dir = tmp_path / "bin"
-    home.mkdir()
-    bin_dir.mkdir()
+    bin_dir = tmp_path / "node" / "bin"
+    (home / ".config/opencode").mkdir(parents=True)
+    bin_dir.mkdir(parents=True)
     fake = bin_dir / "opencode"
     fake.write_text(FAKE_OPENCODE)
     fake.chmod(0o755)
 
-    for name in ("CORRAL_OPENCODE_MODEL", "CORRAL_OPENCODE_VARIANT", "CORRAL_MAX_MINUTES"):
+    for name in ("CORRAL_OPENCODE_MODEL", "CORRAL_OPENCODE_VARIANT", "CORRAL_MAX_MINUTES",
+                 "CORRAL_OPENCODE_SANDBOX", "CORRAL_OPENCODE_READ"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("NVM_DIR", str(tmp_path / "sin-nvm"))  # nvm antepondría el opencode real
     monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
-    monkeypatch.setenv("FAKE_ARGS", str(tmp_path / "args"))
-    monkeypatch.setenv("FAKE_ENV", str(tmp_path / "env"))
+    monkeypatch.setenv("CORRAL_TEST", str(tmp_path))
     assert shutil.which("opencode") == str(fake)
 
     # Se importan de nuevo para que lean este entorno
@@ -133,7 +156,7 @@ def corral(tmp_path, monkeypatch):
     for pid in filter(str.isdigit, os.listdir("/proc")):
         try:
             with open(f"/proc/{pid}/environ", "rb") as f:
-                ours = f"FAKE_ARGS={tmp_path}/".encode() in f.read()
+                ours = f"CORRAL_TEST={tmp_path}\0".encode() in f.read()
             if ours and int(pid) != os.getpid():
                 os.kill(int(pid), signal.SIGKILL)
         except (PermissionError, FileNotFoundError, ProcessLookupError):

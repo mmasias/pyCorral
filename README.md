@@ -68,6 +68,29 @@ OpenCode trabaja con las normas de `servers/opencode-config/AGENTS.md` más las 
 
 Los cambios se hacen en el repo y se despliegan con `./setup.sh`.
 
+### Aislamiento del becario
+
+En Linux, cada encargo se ejecuta dentro de `bwrap` (paquete `bubblewrap`) y lo impone el sistema, no una instrucción:
+
+- lee y escribe en su `workdir`; el resto del sistema está en solo lectura;
+- las carpetas personales, `/tmp` y `/run` aparecen vacías, salvo lo que necesita OpenCode: su programa, su configuración, su credencial y los intérpretes de `uv`;
+- no ve otros procesos, otros encargos ni las sesiones de OpenCode, y no puede ganar privilegios.
+
+Consecuencias:
+
+- El `workdir` tiene que contener todo lo necesario. Un worktree o un subdirectorio de un repo no ven el `.git` ni los `AGENTS.md` y `CLAUDE.md` de más arriba.
+- `CORRAL_OPENCODE_READ` añade rutas en solo lectura, separadas por `:`. Hace falta si el proyecto usa herramientas o cachés de la carpeta personal, como un JDK de SDKMAN, `~/.m2`, `~/.npm` o `~/.cargo`. Sin ellas, se descargan en cada encargo o fallan.
+- Sin `bwrap`, el encargo no se ejecuta. `CORRAL_OPENCODE_SANDBOX=no` lo desactiva y deja un aviso en el `log`.
+
+Límites conocidos:
+
+- **La red está abierta:** el becario necesita llegar a su proveedor. También alcanza los servicios locales (`localhost`) y puede enviar fuera lo que lee.
+- **El socket abstracto de X11** (`@/tmp/.X11-unix/X0`) sigue visible, porque va con la red. Lo protege la autorización del servidor X, cuya clave el becario no ve; con `xhost +` quedaría abierto.
+- **Lee lo que el sistema deja leer a cualquiera** fuera de esas carpetas, como `/opt`, `/srv` o `/var`.
+- **Puede leer la credencial de OpenCode** y su configuración: las necesita para funcionar.
+- **Hereda las variables de entorno,** salvo las que empiezan por `CLAUDE`. No conviene tener secretos en ellas.
+- **En macOS no hay aislamiento:** se ejecuta igual, con el aviso en el `log`.
+
 ### Permisos
 
 Para que Claude Code delegue sin pedir confirmación, en `~/.claude/settings.json`:
@@ -163,7 +186,7 @@ En el workdir solo aparecen los ficheros que el encargo pida crear. Las carpetas
 | Sin retry automático  | Si un agente falla a mitad de tarea, no hay rollback ni reintento.                         |
 | Sin observabilidad    | No hay logs estructurados del ciclo de vida de cada job.                                    |
 | Cancelación en macOS | Un proceso que haya perdido a su padre puede sobrevivir a la cancelación. En Linux también se detiene. |
-| Aislamiento por convención | Se rechaza como workdir el directorio personal y los que lo contienen. Dentro de un workdir válido, los límites son normas para el agente, no un aislamiento del sistema. |
+| **Aislamiento solo en Linux** | En macOS, los límites son normas para el agente, no un aislamiento del sistema. Ver [Aislamiento del becario](#aislamiento-del-becario) |
 
 ## ¿Para qué?
 
