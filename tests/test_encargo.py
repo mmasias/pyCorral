@@ -27,6 +27,16 @@ def test_workdir_por_defecto(corral):
     assert answer_text(corral.call("run", prompt="pwd")).strip() == expected
 
 
+@pytest.mark.parametrize("agent", ["opencode", "vibe"])
+def test_cada_gallina_solo_atiende_sus_encargos(corral, agent):
+    other = corral.session({"opencode": "vibe", "vibe": "opencode"}[agent])
+    job = corral.start("sleep 60")
+    for tool in ("done", "cancel"):
+        assert other.call(tool, job_id=job) == f"error: el job {job} es de {agent}: usar {agent}_{tool}"
+    assert corral.done(job) == "pendiente"
+    assert corral.cancel(job).startswith("cancelado")
+
+
 def test_variant_por_defecto_y_por_encargo(corral):
     answer_text(corral.run("echo hecho"))
     args = corral.fake_args()
