@@ -14,7 +14,7 @@ def test_workdir_rechazado(corral, workdir):
     workdir = {"enlace-al-home": str(link), "padre-del-home": os.path.dirname(home)}.get(workdir, workdir)
     for tool in ("run", "run_async"):
         assert corral.call(tool, prompt="echo hola", workdir=workdir).startswith("error: workdir")
-    assert not (corral.tmp_path / "args").exists(), "el agente ha llegado a ejecutarse"
+    assert not list(corral.job_dir("").glob("*")), "se ha llegado a lanzar un encargo"
 
 
 def test_workdir_con_virgulilla_se_expande_y_se_crea(corral):

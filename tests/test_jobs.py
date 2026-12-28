@@ -5,7 +5,7 @@ import time
 
 import pytest
 
-from conftest import alive, answer_text, wait_until
+from conftest import alive, answer_text, host_pid, wait_until
 
 # Espera a que el test cree `seguir`, con límite por si el test falla
 WAIT = "for i in $(seq 500); do [ -e seguir ] && break; sleep 0.02; done"
@@ -139,7 +139,7 @@ echo 'Paso 1'; wait
 def grandchildren(corral):
     files = [corral.workdir / name for name in ("nieto", "huerfano", "terco")]
     wait_until(lambda: all(f.exists() and f.read_text().strip() for f in files))
-    pids = [int(f.read_text()) for f in files]
+    pids = [host_pid(corral.tmp_path, int(f.read_text())) for f in files]
     assert all(alive(p) for p in pids)
     return pids
 

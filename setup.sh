@@ -27,6 +27,10 @@ done
 python3 -c 'import sys; sys.exit(sys.version_info < (3, 10))' \
     || { echo "[ERROR] Hace falta Python 3.10 o posterior: $(python3 --version)" >&2; exit 1; }
 
+if [ "$(uname)" = Linux ] && ! bwrap --unshare-pid --ro-bind / / --proc /proc true; then
+    echo "[ERROR] bwrap no funciona: hace falta para aislar los encargos (paquete bubblewrap)" >&2; exit 1
+fi
+
 # --- Copia desplegada ---
 mkdir -p "$DEST/opencode-config" "$HOME/misRepos/corral/opencode" "$HOME/misRepos/corral/tasks"
 for f in "${FILES[@]}"; do
@@ -37,6 +41,8 @@ for f in "${FILES[@]}"; do
     cp "$SRC/servers/$f" "$DEST/$f"
 done
 chmod +x "$DEST/opencode-wrapper.sh"
+# OpenCode lo crea en su carpeta de configuración y falla si no puede: aislado, la ve en solo lectura
+[ -e "$DEST/opencode-config/.gitignore" ] || printf '%s\n' node_modules package.json package-lock.json bun.lock .gitignore > "$DEST/opencode-config/.gitignore"
 
 # --- Entorno Python propio ---
 # Se comprueba pip y no solo el intérprete: un entorno a medias también arranca
