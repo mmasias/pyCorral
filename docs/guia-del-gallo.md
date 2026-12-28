@@ -1,6 +1,8 @@
 # Guía del gallo
 
-El **gallo** es el agente que orquesta: prepara, encarga, revisa e integra. Las **gallinas** son los encargos a OpenCode. Esta guía explica cómo desarrollar con ellas.
+El **gallo** es la sesión de Claude Code que orquesta: prepara, encarga, revisa e integra. Las **gallinas** son los encargos a OpenCode o a Vibe. Esta guía explica cómo desarrollar con ellas.
+
+Las herramientas se nombran aquí con el prefijo `opencode_`; las de Vibe son iguales, con `vibe_`. Un encargo se consulta y se cancela con las del agente que lo lleva. Si tienes las dos, da el código a una y las pruebas de aceptación a la otra: así tampoco comparten modelo. No es obligatorio, y aún no se ha ensayado.
 
 No dice qué hay que producir ni en qué orden: eso es del método. Aquí se usa [miRUP](https://github.com/mmasias/mirup), y el gallo lee de su `protocolo-iteracion.md` la pausa arquitectónica, el patrón de delegabilidad, el espacio de gobierno y los pasos 7 (implementación) y 8 (pruebas). Las gallinas no leen miRUP: solo su encargo y los documentos que nombre.
 
@@ -51,6 +53,7 @@ El encargo se guarda como `ENCARGO.md` en la raíz de su copia:
 
 Tu carpeta de trabajo es [ruta absoluta de la copia]. Todas las rutas parten de ella.
 No leas ni busques nada fuera: no lo verás, y el intento puede terminar el encargo sin acabar.
+Ejecuta las órdenes desde ella, sin `cd` ni rutas con `../`: pueden tomarse por un intento de salir.
 
 LEE, en este orden:
 1. [El contrato]. Ya resuelve las contradicciones de los demás documentos: si discrepan, prevalece este.
@@ -75,19 +78,17 @@ El `prompt` de `opencode_run_async` solo le dice que lea ese fichero y lo ejecut
 
 A la gallina de pruebas de aceptación le falta el código, así que sus pruebas no pueden pasar todavía. Su `PRUEBA` es ejecutar su fichero, y su `TERMINADO`, que se cargue sin errores, que cada regla tenga al menos una prueba y que los fallos se deban solo a lo que aún no existe. Añádele que pruebe comportamiento observable, que cada prueba cite su regla y que, ante una regla ambigua, no la invente y lo diga.
 
-La gallina recibe el contrato del becario (`servers/opencode-config/AGENTS.md`), que solo la obliga a ella, y el `AGENTS.md` y el `CLAUDE.md` del proyecto, pero no tus normas personales (`~/.claude/CLAUDE.md`). Si alguna de estas importa, como las de seguridad, va en el contrato o en el encargo.
+La gallina recibe el contrato del becario (`servers/opencode-config/AGENTS.md`), que solo la obliga a ella, y el `AGENTS.md` y el `CLAUDE.md` del proyecto (Vibe no carga este último: el contrato le pide que lo lea), pero no tus normas personales (`~/.claude/CLAUDE.md`). Si alguna de estas importa, como las de seguridad, va en el contrato o en el encargo.
 
 ## 3. Vigilar
 
 - **A los pocos segundos, consulta `opencode_done`.** Un error de preparación aparece enseguida. No supongas que sigue trabajando.
-- `pendiente`: sigue. `error: ...`: lee la causa que lo acompaña. `listo: <ruta>`: ha terminado, no significa que esté bien.
+- `pendiente`: sigue. `error: ...`: lee la causa que lo acompaña. Si es "terminó sin respuesta", busca `rejected` en el `log`: suele ser una orden que parecía salir de la carpeta. `listo: <ruta>`: ha terminado, no significa que esté bien, ni que la respuesta esté completa.
 - **Para esperar sin preguntar continuamente,** deja en segundo plano una orden que acabe cuando aparezca el fichero `resultado` del encargo, y después consulta `opencode_done`:
 
   ```bash
   until [ -e ~/.local/share/corral/jobs/<job_id>/resultado ]; do sleep 2; done
   ```
-
-  Si tu herramienta no avisa al terminar una orden en segundo plano, consulta `opencode_done` cada minuto.
 - `error: superado el tiempo máximo...`: divide el encargo. Lo que ya haya escrito sigue en su copia.
 - `opencode_cancel` detiene un encargo mal planteado; después responde `cancelado`.
 
